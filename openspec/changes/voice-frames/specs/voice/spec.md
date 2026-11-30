@@ -50,3 +50,14 @@ Before any answer is matched to a question, an agent with a fresh context SHALL 
 #### Scenario: A line the script missed
 - **WHEN** the agent finds an owner text in the rollout that the transcript does not hold
 - **THEN** the line is added with its ordinal and source before the answers are written, and the check's counts are named in the answers file
+
+### Requirement: HOME-494 The interviewer confirms each answer and checks coverage
+Every interview prompt SHALL tell the interviewer to ask one decision per turn, to give every spoken item its own short context, to say after each answer which item and which option it answers and ask the owner to confirm when unsure, and to end with a check that every item got an answer, naming each item that did not.
+
+#### Scenario: The owner talks about something else
+- **WHEN** the owner's words after a question do not clearly answer it
+- **THEN** the interviewer names the item and the options and asks before it records an answer
+
+#### Scenario: The end of the interview
+- **WHEN** the last item has been asked
+- **THEN** the interviewer lists the items without an answer, or says that every item got one

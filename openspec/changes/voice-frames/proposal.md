@@ -12,6 +12,7 @@ Facts used (checked on eight real Codex voice rollouts, 23.11 to 30.11, Codex De
 ## What Changes
 - HOME-450 changes: voice-collect reads plain and zstd-compressed rollouts (Python's `compression.zstd`, 3.14+, or the `zstd` command), and voice frames, voice segments and typed turns, in ordinal order, shows each turn's ordinals, and counts the owner's and the interviewer's lines per source.
 - New HOME-492: voice-collect fails loudly. A line that is not JSON (except an unfinished last line), an unknown realtime item type, frame channel, voice role or delegation source, and a handed text not found in the owner's voice lines make it exit 5; the transcript is still written and lists them at its end. Exit 4 says why there is no owner text.
+- New HOME-494 (an owner decision of 30.11 in a home, taken into the base): every interview prompt tells the interviewer to ask one decision per turn, give each spoken item its own context, say which item and option each answer maps to (asking when unsure), and end with a check that every item got an answer. In the 30.11 interview the owner twice had to ask whether his words answered the question.
 - New HOME-493: an agent checks every transcript against the raw rollout, in chunks of at most 50 lines, every line read (a `jq` view that cuts only long texts and marks the cut), before any answer is matched. The orchestrate skill (section 9) describes the check and the collect step reads only a checked transcript.
 
 ## Impact
