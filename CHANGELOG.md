@@ -4,6 +4,16 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.4.2] - 2026-11-30
+
+### Fixed
+- `scripts/voice-collect` reads the voice format Codex writes today: `realtime_item` frames with the `voice_transcript` channel (it read only `transcript_segment` lines, which no real rollout holds, and returned "no transcript segment"). It also reads the owner's typed turns, keeps the older segments, shows each turn's rollout ordinals (`#n`) and counts the owner's and the interviewer's lines per source (HOME-450).
+- It fails loudly (exit 5, the transcript still written, the cases listed at its end) on a broken line, a line shape it does not know, or a text the voice layer handed the agent that is not in the owner's voice lines; exit 4 says why there is no owner text (HOME-492).
+
+### Changed
+- Orchestrate section 9: an agent checks every voice transcript against the raw rollout, in chunks, before any answer is matched; the collect step reads only a checked transcript (HOME-493). The transcript lines now read `**[hh:mm:ss] Me** #n: text`.
+- OpenSpec change `voice-frames`.
+
 ## [1.4.1] - 2026-11-27
 
 ### Fixed

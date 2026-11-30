@@ -4,30 +4,57 @@
   scripts/voice-collect <rollout.jsonl> [--since <ISO time>] [--out <file>]
   scripts/voice-collect --latest [--since <ISO time>] [--out <file>]
 
-Reads only the realtime transcript segments of the rollout (lines with
-"type": "realtime_item" whose payload has "type": "transcript_segment", a "role"
-and a "text"); every other line is ignored. Segments run in their "ordinal" order.
-Neighbouring segments of one speaker are joined as written (a segment that
-continues a word has no leading space); a segment of the other speaker, or a
-dropped one, always starts a new turn. Speakers: "Me" (user) and "AI" (assistant).
-Text is kept verbatim, speech-recognition errors included. Only an AI segment that
-is nothing but a backchannel (compared without case and surrounding punctuation)
-is dropped; nothing the user said is ever dropped. The backchannels are
+Every line of the rollout is classified; nothing that may hold the owner's words is
+skipped in silence. Sources of turns (speakers "Me" for the user, "AI" for the
+assistant):
+  voice frame     a "realtime_item" line whose payload has "type": "frame" and the
+                  channel "voice_transcript" {"role", "text"} (Codex voice chats
+                  since late 2026)
+  voice segment   a "realtime_item" line whose payload has "type":
+                  "transcript_segment", a "role" and a "text" (the earlier format)
+  typed turn      an "event_msg" line "item_completed" whose item is a
+                  "UserMessage" without a <realtime_delegation> wrapper: text the
+                  owner typed. The first one, when it comes before any voice line,
+                  is the opening prompt: shown by its first line and its length.
+Lines run in their "ordinal" order (the order Codex wrote them). Neighbouring voice
+lines of one speaker and one source are joined as written (a piece that continues a
+word has no leading space); a typed turn always stands alone. Each turn shows its
+time (UTC) and its ordinals (#n, or #n-m for a joined run), so a check can point at
+the raw line. Text is kept verbatim, speech-recognition errors included. Only an AI
+voice line that is nothing but a backchannel (compared without case and surrounding
+punctuation) is dropped; nothing the user said is ever dropped. The backchannels are
 voice.backchannels=<comma list> from the home's config (.local/config over
 home.config, read with scripts/lib/config) when set, which replaces the default
-English list (DEFAULT_BACKCHANNELS); a home lists its own language's words there.
+English list (DEFAULT_BACKCHANNELS).
+
+Cross-check: a "UserMessage" with a <realtime_delegation> wrapper is what the voice
+layer handed the text agent. Its <input> and the "user:" lines of its
+<transcript_delta> are owner speech again. Each must be found in the voice lines
+(word by word, without case and punctuation; a text cut with "…" is matched up to
+the cut). A text that is not found is printed in full at the end of the transcript.
+
+Loud failures (exit 5; the transcript is still written, the problem is listed at its
+end and on standard error): a line that is not JSON (except an unfinished last line),
+a realtime item type, frame channel, voice role or delegation source this script does
+not know, and a delegation text not found in the voice lines. The script is never the
+last word: an agent checks the raw rollout against the transcript (orchestrate skill,
+section 9).
 
 --latest   the newest rollout under $CODEX_HOME/sessions (default ~/.codex/sessions)
-           that holds a transcript segment (at or after --since, when given)
---since    keep only segments at or after this time (ISO 8601, e.g. 2026-01-31T09:00:00Z)
+           that holds a voice line (at or after --since, when given)
+--since    keep only lines at or after this time (ISO 8601, e.g. 2026-01-31T09:00:00Z)
 --out      write the transcript to this file instead of standard output. A path inside
            a git work tree is refused unless git ignores it: transcripts stay out of git.
-Times are shown in UTC.
-Exit: 0 ok, 2 usage or unreadable file, 3 --out refused, 4 no transcript segment found.
+Times are shown in UTC. The header counts the owner's and the interviewer's lines per
+source; standard error repeats the counts.
+Exit: 0 ok, 2 usage or unreadable file, 3 --out refused, 4 no owner text and no voice
+line found, 5 written but something needs a check by hand (see above).
 """
 import glob
+import html
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -37,6 +64,12 @@ DEFAULT_BACKCHANNELS = {
     "yeah", "yep", "yes", "ok", "okay", "right",
 }
 PUNCT = " \t\r\n.,!?…—–-:;\"'«»()"
+KNOWN_REALTIME = {"frame", "transcript_segment", "realtime_session_started",
+                  "realtime_session_closed", "bem_item_promoted"}
+ROLES = ("user", "assistant")
+WORD = re.compile(r"\w+", re.UNICODE)
+WINDOW = 400  # ordinals before a handed text where its voice lines may be
+GAP = 6  # voice words a handed text may skip between two of its words
 
 
 def die(code, msg):
@@ -54,81 +87,245 @@ def parse_time(s):
     return t.astimezone(timezone.utc)
 
 
-def segments(path, since):
-    out = []
+def tag(d, text):
+    m = re.search(r"<%s>(.*?)</%s>" % (d, d), text, re.S)
+    return m.group(1) if m else None
+
+
+def delta_user_lines(delta):
+    """The user's entries of a <transcript_delta> ("user: ..." up to the next speaker)."""
+    out, cur = [], None
+    for line in delta.split("\n"):
+        m = re.match(r"(user|assistant):(.*)$", line)
+        if m:
+            if cur is not None:
+                out.append(cur)
+            cur = m.group(2) if m.group(1) == "user" else None
+        elif cur is not None:
+            cur += "\n" + line
+    if cur is not None:
+        out.append(cur)
+    return [x for x in out if x.strip()]
+
+
+class Rollout:
+    def __init__(self):
+        self.lines = []      # dict(order, pos, time, role, src, text)
+        self.handed = []     # dict(order, pos, time, kind, text): delegation texts to place
+        self.problems = []   # (where, message)
+        self.thread_source = None
+
+
+def where(order, pos):
+    return "#%d" % order if isinstance(order, int) else "line %d" % (pos + 1)
+
+
+def read(path, since):
+    r = Rollout()
     try:
         f = open(path, encoding="utf-8")
     except OSError as e:
         die(2, "cannot read %s: %s" % (path, e.strerror))
     with f:
-        for pos, line in enumerate(f):
-            try:
-                d = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(d, dict) or d.get("type") != "realtime_item":
-                continue
-            p = d.get("payload")
-            if not isinstance(p, dict) or p.get("type") != "transcript_segment":
-                continue
-            text, role = p.get("text"), p.get("role")
-            if not isinstance(text, str) or role not in ("user", "assistant"):
-                continue
-            t = parse_time(d.get("timestamp", ""))
-            if since and (t is None or t < since):
-                continue
-            order = d.get("ordinal")
-            out.append(((order if isinstance(order, int) else pos), pos, t, role, text))
-    out.sort(key=lambda s: (s[0], s[1]))
-    return out
+        raw = f.read().split("\n")
+    while raw and not raw[-1].strip():
+        raw.pop()
+    for pos, line in enumerate(raw):
+        if not line.strip():
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            if pos != len(raw) - 1:  # an unfinished last line is a rollout still being written
+                r.problems.append(("line %d" % (pos + 1), "not JSON, not read"))
+            continue
+        if not isinstance(d, dict):
+            r.problems.append(("line %d" % (pos + 1), "not a JSON object, not read"))
+            continue
+        p = d.get("payload")
+        p = p if isinstance(p, dict) else {}
+        order = d.get("ordinal")
+        order = order if isinstance(order, int) else None
+        t = parse_time(d.get("timestamp", ""))
+        if since and (t is None or t < since):
+            continue
+        at = where(order, pos)
+        kind = d.get("type")
+        if kind == "session_meta":
+            r.thread_source = p.get("thread_source")
+        elif kind == "realtime_item":
+            rt = p.get("type")
+            if rt not in KNOWN_REALTIME:
+                r.problems.append((at, "unknown realtime item type %r" % rt))
+            elif rt == "transcript_segment":
+                add_voice(r, at, order, pos, t, "segment", p.get("role"), p.get("text"))
+            elif rt == "frame":
+                ch = p.get("channels")
+                if not isinstance(ch, dict) or not ch:
+                    r.problems.append((at, "frame without channels"))
+                    continue
+                for name in sorted(ch):
+                    v = ch[name]
+                    if name != "voice_transcript" or not isinstance(v, dict):
+                        r.problems.append((at, "unknown frame channel %r" % name))
+                        continue
+                    add_voice(r, at, order, pos, t, "frame", v.get("role"), v.get("text"))
+        elif kind == "event_msg" and p.get("type") == "item_completed":
+            item = p.get("item")
+            if isinstance(item, dict) and item.get("type") == "UserMessage":
+                user_message(r, at, order, pos, t, item)
+    return r
+
+
+def add_voice(r, at, order, pos, t, src, role, text):
+    if role not in ROLES or not isinstance(text, str):
+        r.problems.append((at, "voice %s with role %r and %s text" % (src, role, type(text).__name__)))
+        return
+    r.lines.append(dict(order=order, pos=pos, time=t, role=role, src=src, text=text))
+
+
+def user_message(r, at, order, pos, t, item):
+    texts, other = [], []
+    for c in item.get("content") or []:
+        if isinstance(c, dict) and c.get("type") == "text" and isinstance(c.get("text"), str):
+            texts.append(c["text"])
+        else:
+            other.append(c.get("type") if isinstance(c, dict) else type(c).__name__)
+    text = "".join(texts)
+    if "<realtime_delegation>" in text:
+        source = tag("source", text)
+        flush = source is not None and source.strip() == "transcript_tail_flush"
+        if source is not None and not flush:
+            r.problems.append((at, "unknown delegation source %r" % source.strip()))
+        if not flush:  # the flush's <input> is Codex's own note, not the owner's words
+            inp = tag("input", text)
+            if inp is None:
+                r.problems.append((at, "delegation without <input>"))
+            elif re.match(r"\s*(user|assistant):", inp):  # a transcript excerpt, not one text
+                for u in delta_user_lines(html.unescape(inp.strip())):
+                    r.handed.append(dict(order=order, pos=pos, time=t, kind="input", text=u))
+            elif inp.strip():
+                r.handed.append(dict(order=order, pos=pos, time=t, kind="input", text=html.unescape(inp)))
+        for u in delta_user_lines(html.unescape(tag("transcript_delta", text) or "")):
+            r.handed.append(dict(order=order, pos=pos, time=t, kind="delta", text=u))
+        return
+    if other:
+        text += "".join(" [a %s part, not text]" % o for o in other)
+    r.lines.append(dict(order=order, pos=pos, time=t, role="user", src="typed", text=text))
+
+
+def words(s):
+    return [w.lower() for w in WORD.findall(s)]
+
+
+def placed(h, voice, index, at):
+    """Every word of the handed text is in the owner's voice words, in order, near the
+    text's own place in the rollout (WINDOW ordinals before it, a few after). The
+    voice may hold extra words between them (up to GAP); the first and the last word
+    may be pieces of a word (the voice layer cuts texts inside a word, with or
+    without "…")."""
+    w = words(h["text"])
+    if not w:
+        return True
+    lo, hi = (h["order"] - WINDOW, h["order"] + WINDOW // 4) if h["order"] is not None else (None, None)
+    starts = set()
+    for i, word in enumerate(w):
+        for j in index.get(word, ()):
+            if lo is None or lo <= at[j] <= hi:
+                starts.add(j - i)
+    for s0 in sorted(starts):
+        if align(w, voice, max(0, s0 - GAP)):
+            return True
+    return False
+
+
+def align(w, voice, j):
+    for i, word in enumerate(w):
+        edge = i == 0 or i == len(w) - 1
+        limit = min(len(voice), j + GAP + 1)
+        while j < limit:
+            v = voice[j]
+            if v == word or (edge and piece(word, v, i == 0)):
+                break
+            j += 1
+        else:
+            return False
+        j += 1
+    return True
+
+
+def piece(a, b, first):
+    """a and b are the same word cut on one side: the end of a word at the start of a
+    text, the start of a word at its end."""
+    if first:
+        return a.endswith(b) or b.endswith(a)
+    return a.startswith(b) or b.startswith(a)
+
+
+def check_handed(r):
+    voice, at = [], []
+    for ln in r.lines:
+        if ln["src"] in ("frame", "segment") and ln["role"] == "user":
+            ws = words(ln["text"])
+            voice.extend(ws)
+            at.extend([ln["order"] if ln["order"] is not None else ln["pos"]] * len(ws))
+    index = {}
+    for j, v in enumerate(voice):
+        index.setdefault(v, []).append(j)
+    return [h for h in r.handed if not placed(h, voice, index, at)]
 
 
 def backchannels():
     """voice.backchannels from the home's config when set, else the default list."""
     lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", "config")
     try:
-        r = subprocess.run(["bash", "-c", '. "$1" && cfg voice.backchannels', "voice-collect", lib],
-                           capture_output=True, text=True)
-        raw = r.stdout.strip() if r.returncode == 0 else ""
+        res = subprocess.run(["bash", "-c", '. "$1" && cfg voice.backchannels', "voice-collect", lib],
+                             capture_output=True, text=True)
+        raw = res.stdout.strip() if res.returncode == 0 else ""
     except OSError:
         raw = ""
-    words = {w.strip(PUNCT).lower() for w in raw.split(",")} - {""}
-    return words or DEFAULT_BACKCHANNELS
+    found = {w.strip(PUNCT).lower() for w in raw.split(",")} - {""}
+    return found or DEFAULT_BACKCHANNELS
 
 
-def is_backchannel(role, text, words):
-    return role == "assistant" and text.strip(PUNCT).lower() in words
-
-
-def turns(segs):
-    words = backchannels()
-    result, dropped, last = [], 0, None  # last: the turn the next segment may join
-    for _, _, t, role, text in segs:
-        if is_backchannel(role, text, words):
+def turns(lines):
+    bc = backchannels()
+    result, dropped, last = [], 0, None  # last: the turn the next line may join
+    for ln in lines:
+        voice = ln["src"] in ("frame", "segment")
+        if voice and ln["role"] == "assistant" and ln["text"].strip(PUNCT).lower() in bc:
             dropped += 1
             last = None
             continue
-        if last is not None and last["role"] == role:
-            last["text"] += text
+        if voice and last is not None and last["role"] == ln["role"] and last["src"] == ln["src"]:
+            last["text"] += ln["text"]
+            last["last"] = ln["order"]
         else:
-            last = {"role": role, "time": t, "text": text}
+            last = dict(ln, first=ln["order"], last=ln["order"], text=ln["text"])
             result.append(last)
+            if not voice:
+                last = None
     return result, dropped
+
+
+def has_voice(path, since):
+    try:
+        with open(path, encoding="utf-8") as h:
+            if "realtime_item" not in h.read():
+                return False
+    except OSError:
+        return False
+    r = read(path, since)
+    return any(ln["src"] in ("frame", "segment") for ln in r.lines)
 
 
 def latest(since):
     base = os.path.join(os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"), "sessions")
     files = glob.glob(os.path.join(base, "**", "rollout-*.jsonl"), recursive=True)
     for f in sorted(files, key=lambda x: os.path.getmtime(x), reverse=True):
-        try:
-            with open(f, encoding="utf-8") as h:
-                if "transcript_segment" not in h.read():
-                    continue
-        except OSError:
-            continue
-        if segments(f, since):
+        if has_voice(f, since):
             return f
-    die(4, "no rollout with a transcript segment under %s" % base)
+    die(4, "no rollout with a voice line under %s" % base)
 
 
 def out_allowed(path):
@@ -145,6 +342,54 @@ def out_allowed(path):
         return False
     ign = subprocess.run(["git", "-C", d, "check-ignore", "-q", full], capture_output=True)
     return ign.returncode == 0
+
+
+def fmt(t):
+    return t.strftime("%H:%M:%S") if t else "--:--:--"
+
+
+def ords(a, b):
+    if a is None:
+        return ""
+    return " #%d" % a if b is None or b == a else " #%d-%d" % (a, b)
+
+
+def render(src, r, ts, dropped, missing):
+    lines_ = r.lines
+    cnt = lambda role, s: sum(1 for x in lines_ if x["role"] == role and x["src"] == s)
+    owner = "Owner lines: voice frames %d, voice segments %d, typed %d, opening prompt %d" % (
+        cnt("user", "frame"), cnt("user", "segment"), cnt("user", "typed"), cnt("user", "prompt"))
+    ai = "Interviewer lines: voice frames %d, voice segments %d (backchannels dropped: %d)" % (
+        cnt("assistant", "frame"), cnt("assistant", "segment"), dropped)
+    hand = "Delegation check: %d texts handed to the text agent, %d found in the voice lines, %d not found" % (
+        len(r.handed), len(r.handed) - len(missing), len(missing))
+    times = [x["time"] for x in lines_ if x["time"]]
+    out = ["# Voice transcript", "", "Source: %s" % os.path.basename(src)]
+    if times:
+        out.append("Time (UTC): %s to %s" % (min(times).strftime("%Y-%m-%d %H:%M:%S"), max(times).strftime("%H:%M:%S")))
+    out += [owner, ai, hand, "Turns: %d" % len(ts), ""]
+    for t in ts:
+        who = "AI" if t["role"] == "assistant" else "Me"
+        text = t["text"].strip()
+        if t["src"] == "typed":
+            who += " (typed)"
+        elif t["src"] == "prompt":
+            who += " (opening prompt)"
+            first = text.split("\n", 1)[0]
+            text = "%s … (%d characters; not repeated here)" % (first, len(t["text"]))
+        out.append("**[%s] %s**%s: %s" % (fmt(t["time"]), who, ords(t["first"], t["last"]), text))
+        out.append("")
+    if missing:
+        out += ["## Owner text found only in a delegation (not in the voice lines; check by hand)", ""]
+        for h in missing:
+            out.append("- [%s] %s (%s): %s" % (fmt(h["time"]), where(h["order"], h["pos"]), h["kind"], h["text"].strip()))
+        out.append("")
+    if r.problems:
+        out += ["## Lines this script could not read (check by hand)", ""]
+        for at, msg in r.problems:
+            out.append("- %s: %s" % (at, msg))
+        out.append("")
+    return "\n".join(out), owner, ai, hand
 
 
 def main(argv):
@@ -179,22 +424,18 @@ def main(argv):
         die(3, "refusing to write %s: it is inside a git work tree and tracked or not ignored; give a path outside git" % out)
     if use_latest:
         src = latest(since)
-    segs = segments(src, since)
-    if not segs:
-        die(4, "no transcript segment in %s" % src)
-    ts, dropped = turns(segs)
-    times = [s[2] for s in segs if s[2]]
-    fmt = lambda t: t.strftime("%H:%M:%S") if t else "--:--:--"
-    lines = ["# Voice transcript", "",
-             "Source: %s" % os.path.basename(src)]
-    if times:
-        lines.append("Time (UTC): %s to %s" % (min(times).strftime("%Y-%m-%d %H:%M:%S"), max(times).strftime("%H:%M:%S")))
-    lines.append("Turns: %d (AI backchannels dropped: %d)" % (len(ts), dropped))
-    lines.append("")
-    for t in ts:
-        lines.append("**[%s] %s:** %s" % (fmt(t["time"]), "Me" if t["role"] == "user" else "AI", t["text"].strip()))
-        lines.append("")
-    text = "\n".join(lines)
+    r = read(src, since)
+    r.lines.sort(key=lambda x: (x["order"] if x["order"] is not None else x["pos"], x["pos"]))
+    voice = [x for x in r.lines if x["src"] in ("frame", "segment")]
+    typed = [x for x in r.lines if x["src"] == "typed"]
+    if voice and typed and typed[0]["pos"] < voice[0]["pos"]:
+        typed[0]["src"] = "prompt"
+    if not voice and not typed and not r.problems and not r.handed:
+        why = " (the thread was opened by an agent)" if r.thread_source == "agent_created_thread" else ""
+        die(4, "no owner text in %s: no voice line, no typed turn%s" % (src, why))
+    missing = check_handed(r)
+    ts, dropped = turns(r.lines)
+    text, owner, ai, hand = render(src, r, ts, dropped, missing)
     if out:
         try:
             with open(out, "w", encoding="utf-8") as h:
@@ -204,6 +445,11 @@ def main(argv):
         print("voice-collect: %d turns written to %s" % (len(ts), out))
     else:
         sys.stdout.write(text)
+    sys.stderr.write("voice-collect: %s; %s; %s\n" % (owner, ai, hand))
+    if missing or r.problems:
+        sys.stderr.write("voice-collect: CHECK BY HAND: %d owner texts not in the voice lines, %d lines not read; "
+                         "both are listed at the end of the transcript\n" % (len(missing), len(r.problems)))
+        return 5
     return 0
 
 
