@@ -395,10 +395,22 @@ $out"
   # A frame that lost a word the delegation holds is not placed; an unfinished last line is not a problem.
   printf '%s\n' '{"ordinal":1,"type":"realtime_item","payload":{"type":"frame","channels":{"voice_transcript":{"role":"user","text":" The old goes to the shed and stays there all winter."}}}}' \
     '{"ordinal":2,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"<realtime_delegation>\n  <input>The old lock goes to the shed.</input>\n  <transcript_delta></transcript_delta>\n</realtime_delegation>"}]}}}' \
-    '{"ordinal":3,"type":"realtime_item","payload":{"type":"fra' > "$T/lost.jsonl"
+    > "$T/lost.jsonl"; printf '%s' '{"ordinal":3,"type":"realtime_item","payload":{"type":"fra' >> "$T/lost.jsonl"
   out=$("$VC" "$T/lost.jsonl" 2>/dev/null); rc=$?
   [ "$rc" = 5 ] && printf '%s\n' "$out" | grep -qx -- '- \[--:--:--\] #2 (input): The old lock goes to the shed.' &&
     ! printf '%s\n' "$out" | grep -q 'not JSON' && ok || bad "a word lost from the frames must be reported (rc $rc):
+$out"
+  # A broken last line that ends with its newline is a finished record: reported. A handed text that is only a cut word is placed.
+  printf '%s\n' '{"ordinal":1,"type":"realtime_item","payload":{"type":"frame","channels":{"voice_transcript":{"role":"user","text":" Call the plumber."}}}}' \
+    '{"ordinal":2,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"<realtime_delegation>\n  <input>plumb…</input>\n  <transcript_delta></transcript_delta>\n</realtime_delegation>"}]}}}' \
+    '{"broken": json}' > "$T/tail.jsonl"
+  out=$("$VC" "$T/tail.jsonl" 2>/dev/null); rc=$?
+  [ "$rc" = 5 ] && printf '%s\n' "$out" | grep -qx -- '- line 3: not JSON, not read' &&
+    printf '%s\n' "$out" | grep -q '^Delegation check: 1 texts handed to the text agent, 1 found' && ok || bad "a finished broken last line must be reported and a cut word placed (rc $rc):
+$out"
+  sed 's/<input>plumb…</<input>pl</' "$T/tail.jsonl" | sed '$d' > "$T/short.jsonl"
+  out=$("$VC" "$T/short.jsonl" 2>/dev/null); rc=$?
+  [ "$rc" = 5 ] && printf '%s\n' "$out" | grep -qx -- '- \[--:--:--\] #2 (input): pl' && ok || bad "a piece shorter than three letters alone is never placed (rc $rc):
 $out"
   expect "an agent's own thread has no owner text" 4 "$VC" "$FD/voice-agent-thread.jsonl"
   grep -q 'no voice line, no typed turn (the thread was opened by an agent)' "$T/out" && ok || bad "exit 4 must say what was missing"

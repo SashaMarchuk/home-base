@@ -69,6 +69,7 @@ KNOWN_REALTIME = {"frame", "transcript_segment", "realtime_session_started",
 ROLES = ("user", "assistant")
 WORD = re.compile(r"\w+", re.UNICODE)
 WINDOW = 400  # ordinals before a handed text where its voice lines may be
+MIN_PIECE = 3  # letters a cut piece of a word needs to count as that word
 GAP = 6  # voice words a handed text may skip between two of its words
 
 
@@ -127,16 +128,17 @@ def read(path, since):
     except OSError as e:
         die(2, "cannot read %s: %s" % (path, e.strerror))
     with f:
-        raw = f.read().split("\n")
-    while raw and not raw[-1].strip():
-        raw.pop()
+        data = f.read()
+    raw = data.split("\n")
+    # a last line without its newline is a rollout still being written; any other broken line is reported
+    unfinished = len(raw) - 1 if not data.endswith("\n") else None
     for pos, line in enumerate(raw):
         if not line.strip():
             continue
         try:
             d = json.loads(line)
         except ValueError:
-            if pos != len(raw) - 1:  # an unfinished last line is a rollout still being written
+            if pos != unfinished:
                 r.problems.append(("line %d" % (pos + 1), "not JSON, not read"))
             continue
         if not isinstance(d, dict):
@@ -223,20 +225,36 @@ def placed(h, voice, index, at):
     text's own place in the rollout (WINDOW ordinals before it, a few after). The
     voice may hold extra words between them (up to GAP); the first and the last word
     may be pieces of a word (the voice layer cuts texts inside a word, with or
-    without "…")."""
+    without "…"). A piece shorter than MIN_PIECE letters at either end of a longer
+    text is too short to place: when the text is not found whole, it is tried
+    without such end pieces."""
     w = words(h["text"])
     if not w:
         return True
     lo, hi = (h["order"] - WINDOW, h["order"] + WINDOW // 4) if h["order"] is not None else (None, None)
+    near = lambda j: lo is None or lo <= at[j] <= hi
+    if found(w, voice, index, near):
+        return True
+    core = w
+    while len(core) > 1 and len(core[0]) < MIN_PIECE:
+        core = core[1:]
+    while len(core) > 1 and len(core[-1]) < MIN_PIECE:
+        core = core[:-1]
+    return core != w and found(core, voice, index, near)
+
+
+def found(w, voice, index, near):
     starts = set()
     for i, word in enumerate(w):
         for j in index.get(word, ()):
-            if lo is None or lo <= at[j] <= hi:
+            if near(j):
                 starts.add(j - i)
-    for s0 in sorted(starts):
-        if align(w, voice, max(0, s0 - GAP)):
-            return True
-    return False
+    # the first and the last word may be pieces of a voice word, so they give starts too
+    for i in {0, len(w) - 1}:
+        for j, v in enumerate(voice):
+            if near(j) and piece(w[i], v, i == 0, i == len(w) - 1):
+                starts.add(j - i)
+    return any(align(w, voice, max(0, s0 - GAP)) for s0 in sorted(starts))
 
 
 def align(w, voice, j):
@@ -245,7 +263,7 @@ def align(w, voice, j):
         limit = min(len(voice), j + GAP + 1)
         while j < limit:
             v = voice[j]
-            if v == word or (edge and piece(word, v, i == 0)):
+            if v == word or (edge and piece(word, v, i == 0, i == len(w) - 1)):
                 break
             j += 1
         else:
@@ -254,12 +272,14 @@ def align(w, voice, j):
     return True
 
 
-def piece(a, b, first):
+def piece(a, b, first, last):
     """a and b are the same word cut on one side: the end of a word at the start of a
-    text, the start of a word at its end."""
-    if first:
-        return a.endswith(b) or b.endswith(a)
-    return a.startswith(b) or b.startswith(a)
+    text (first), the start of a word at its end (last); a one-word text may be cut on
+    either side. A piece shorter than MIN_PIECE letters never counts."""
+    short, long_ = sorted((a, b), key=len)
+    if len(short) < MIN_PIECE:
+        return False
+    return (first and long_.endswith(short)) or (last and long_.startswith(short))
 
 
 def check_handed(r):
