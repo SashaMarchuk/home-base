@@ -4,6 +4,9 @@
   scripts/voice-collect <rollout.jsonl> [--since <ISO time>] [--out <file>]
   scripts/voice-collect --latest [--since <ISO time>] [--out <file>]
 
+A rollout may be plain JSONL or zstd-compressed ("rollout-*.jsonl.zst"); a compressed
+one is unpacked with Python's compression.zstd (3.14+) or the zstd command.
+
 Every line of the rollout is classified; nothing that may hold the owner's words is
 skipped in silence. Sources of turns (speakers "Me" for the user, "AI" for the
 assistant):
@@ -40,14 +43,14 @@ not know, and a delegation text not found in the voice lines. The script is neve
 last word: an agent checks the raw rollout against the transcript (orchestrate skill,
 section 9).
 
---latest   the newest rollout under $CODEX_HOME/sessions (default ~/.codex/sessions)
-           that holds a voice line (at or after --since, when given)
+--latest   the newest rollout (plain or .zst) under $CODEX_HOME/sessions (default
+           ~/.codex/sessions) that holds a voice line (at or after --since, when given)
 --since    keep only lines at or after this time (ISO 8601, e.g. 2026-01-31T09:00:00Z)
 --out      write the transcript to this file instead of standard output. A path inside
            a git work tree is refused unless git ignores it: transcripts stay out of git.
 Times are shown in UTC. The header counts the owner's and the interviewer's lines per
 source; standard error repeats the counts.
-Exit: 0 ok, 2 usage or unreadable file, 3 --out refused, 4 no owner text and no voice
+Exit: 0 ok, 2 usage or unreadable file (not UTF-8, or a .zst that cannot be unpacked), 3 --out refused, 4 no owner text and no voice
 line found, 5 written but something needs a check by hand (see above).
 """
 import glob
@@ -121,14 +124,48 @@ def where(order, pos):
     return "#%d" % order if isinstance(order, int) else "line %d" % (pos + 1)
 
 
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+
+
+class Unreadable(Exception):
+    pass
+
+
+def load_text(path):
+    """The rollout as text. A zstd-compressed rollout (Codex compresses older ones,
+    "rollout-*.jsonl.zst") is unpacked with Python's compression.zstd (3.14+) or
+    else the zstd command. Raises Unreadable with the reason."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError as e:
+        raise Unreadable(e.strerror)
+    if data[:4] == ZSTD_MAGIC:
+        try:
+            from compression import zstd  # Python 3.14+
+            data = zstd.decompress(data)
+        except ImportError:
+            try:
+                res = subprocess.run(["zstd", "-dcq"], input=data, capture_output=True)
+            except OSError:
+                raise Unreadable("zstd-compressed, and neither Python's compression.zstd (3.14+) nor the zstd command is here")
+            if res.returncode != 0:
+                raise Unreadable("zstd could not unpack it: %s" % res.stderr.decode("utf-8", "replace").strip())
+            data = res.stdout
+        except Exception as e:  # a damaged frame
+            raise Unreadable("zstd could not unpack it: %s" % e)
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise Unreadable("not UTF-8 text (byte %d): neither a plain nor a zstd-compressed rollout" % e.start)
+
+
 def read(path, since):
     r = Rollout()
     try:
-        f = open(path, encoding="utf-8")
-    except OSError as e:
-        die(2, "cannot read %s: %s" % (path, e.strerror))
-    with f:
-        data = f.read()
+        data = load_text(path)
+    except Unreadable as e:
+        die(2, "cannot read %s: %s" % (path, e))
     raw = data.split("\n")
     # a last line without its newline is a rollout still being written; any other broken line is reported
     unfinished = len(raw) - 1 if not data.endswith("\n") else None
@@ -258,16 +295,29 @@ def found(w, voice, index, near):
 
 
 def align(w, voice, j):
-    for i, word in enumerate(w):
-        edge = i == 0 or i == len(w) - 1
+    """w matches voice from about position j: each word in order, the voice may hold
+    up to GAP extra words before each, a word split by a space in the handed text (at
+    a segment boundary) may be one voice word, and the edge words may be pieces."""
+    i = 0
+    while i < len(w):
         limit = min(len(voice), j + GAP + 1)
+        used = 0
         while j < limit:
             v = voice[j]
-            if v == word or (edge and piece(word, v, i == 0, i == len(w) - 1)):
+            for k in (1, 2, 3):
+                if i + k > len(w):
+                    break
+                word = "".join(w[i:i + k])
+                last = i + k == len(w)
+                if v == word or (k == 1 and (i == 0 or last) and piece(word, v, i == 0, last)):
+                    used = k
+                    break
+            if used:
                 break
             j += 1
-        else:
+        if not used:
             return False
+        i += used
         j += 1
     return True
 
@@ -283,12 +333,32 @@ def piece(a, b, first, last):
 
 
 def check_handed(r):
+    """The handed texts not found in the owner's voice words. Neighbouring owner voice
+    lines are joined as written first (a segment that continues a word has no leading
+    space), so a word split across segments is one word."""
     voice, at = [], []
+    runs, prev = [], None  # runs: [[(order, text), ...]] of neighbouring owner voice lines
     for ln in r.lines:
-        if ln["src"] in ("frame", "segment") and ln["role"] == "user":
-            ws = words(ln["text"])
-            voice.extend(ws)
-            at.extend([ln["order"] if ln["order"] is not None else ln["pos"]] * len(ws))
+        if ln["src"] not in ("frame", "segment"):
+            continue
+        if ln["role"] != "user":
+            prev = None
+            continue
+        if prev is None:
+            prev = []
+            runs.append(prev)
+        prev.append((ln["order"] if ln["order"] is not None else ln["pos"], ln["text"]))
+    for run in runs:
+        text, owners = "", []
+        for order, piece_ in run:
+            owners.append((len(text), order))
+            text += piece_
+        k = 0
+        for m in WORD.finditer(text):
+            while k + 1 < len(owners) and owners[k + 1][0] <= m.start():
+                k += 1
+            voice.append(m.group(0).lower())
+            at.append(owners[k][1])
     index = {}
     for j, v in enumerate(voice):
         index.setdefault(v, []).append(j)
@@ -330,10 +400,9 @@ def turns(lines):
 
 def has_voice(path, since):
     try:
-        with open(path, encoding="utf-8") as h:
-            if "realtime_item" not in h.read():
-                return False
-    except OSError:
+        if "realtime_item" not in load_text(path):
+            return False
+    except Unreadable:
         return False
     r = read(path, since)
     return any(ln["src"] in ("frame", "segment") for ln in r.lines)
@@ -341,7 +410,8 @@ def has_voice(path, since):
 
 def latest(since):
     base = os.path.join(os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"), "sessions")
-    files = glob.glob(os.path.join(base, "**", "rollout-*.jsonl"), recursive=True)
+    files = [f for pat in ("rollout-*.jsonl", "rollout-*.jsonl.zst")
+             for f in glob.glob(os.path.join(base, "**", pat), recursive=True)]
     for f in sorted(files, key=lambda x: os.path.getmtime(x), reverse=True):
         if has_voice(f, since):
             return f

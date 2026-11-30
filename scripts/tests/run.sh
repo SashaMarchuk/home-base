@@ -412,6 +412,30 @@ $out"
   out=$("$VC" "$T/short.jsonl" 2>/dev/null); rc=$?
   [ "$rc" = 5 ] && printf '%s\n' "$out" | grep -qx -- '- \[--:--:--\] #2 (input): pl' && ok || bad "a piece shorter than three letters alone is never placed (rc $rc):
 $out"
+  # A word split across segments, written with a space in the delta, is one word.
+  printf '%s\n' '{"ordinal":1,"type":"realtime_item","payload":{"type":"transcript_segment","role":"user","text":" Call the plum"}}' \
+    '{"ordinal":2,"type":"realtime_item","payload":{"type":"transcript_segment","role":"user","text":"ber today."}}' \
+    '{"ordinal":3,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"<realtime_delegation>\n  <input>Call the plum ber today.</input>\n  <transcript_delta>user: Call the plum ber today.</transcript_delta>\n</realtime_delegation>"}]}}}' > "$T/split.jsonl"
+  out=$("$VC" "$T/split.jsonl" 2>/dev/null); rc=$?
+  [ "$rc" = 0 ] && printf '%s\n' "$out" | grep -qx '\*\*\[--:--:--\] Me\*\* #1-2: Call the plumber today.' && ok || bad "a word split across segments must be placed (rc $rc):
+$out"
+  # A zstd-compressed rollout reads like the plain one; a file that is neither fails with a clear message.
+  if python3 -c 'import compression.zstd' 2>/dev/null || command -v zstd >/dev/null 2>&1; then
+    python3 - "$FD/voice-frames.jsonl" "$T/frames.jsonl.zst" <<'PYZ' 2>/dev/null || zstd -q -f "$FD/voice-frames.jsonl" -o "$T/frames.jsonl.zst"
+import sys
+from compression import zstd
+open(sys.argv[2], "wb").write(zstd.compress(open(sys.argv[1], "rb").read()))
+PYZ
+    a=$("$VC" "$FD/voice-frames.jsonl" 2>/dev/null | sed 1,4d); b=$("$VC" "$T/frames.jsonl.zst" 2>/dev/null | sed 1,4d); rc=$?
+    [ "$rc" = 0 ] && [ -n "$a" ] && [ "$a" = "$b" ] && ok || bad "a .zst rollout must give the same transcript (rc $rc)"
+    mkdir -p "$T/codexz/sessions/2026/01/08"; cp "$T/frames.jsonl.zst" "$T/codexz/sessions/2026/01/08/rollout-z.jsonl.zst"
+    CODEX_HOME="$T/codexz" "$VC" --latest 2>/dev/null | grep -q '^Source: rollout-z.jsonl.zst$' && ok || bad "--latest must find a .zst rollout"
+  else
+    echo "skip: no zstd (Python 3.14+ or the zstd command) for the .zst test"
+  fi
+  printf '\377\376 not text\n' > "$T/bin.jsonl"
+  expect "a file that is neither text nor zstd" 2 "$VC" "$T/bin.jsonl"
+  grep -q 'not UTF-8 text' "$T/out" && ok || bad "a binary file must be named as such"
   expect "an agent's own thread has no owner text" 4 "$VC" "$FD/voice-agent-thread.jsonl"
   grep -q 'no voice line, no typed turn (the thread was opened by an agent)' "$T/out" && ok || bad "exit 4 must say what was missing"
   H="$T/vc"; mkhome "$H"

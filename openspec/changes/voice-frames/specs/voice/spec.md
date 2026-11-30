@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: HOME-450 A voice transcript from the rollout
-`scripts/voice-collect` SHALL read the voice lines of a Codex rollout (`realtime_item` lines of type `frame` with the channel `voice_transcript`, and of type `transcript_segment`) and the owner's typed turns (`item_completed` `UserMessage` items without a `<realtime_delegation>` wrapper), in their ordinal order. It SHALL print one timestamped turn, with its ordinals, per run of neighbouring voice lines of one speaker and one source, joined as written, and one turn per typed text; labelled "Me" for the user and "AI" for the assistant, text verbatim; the opening prompt (a typed text before any voice line) only by its first line and its length. It SHALL drop only an AI voice line that is only a backchannel (a default English list, replaced by `voice.backchannels` when set), and SHALL count the owner's and the interviewer's lines per source in the header and on standard error.
+`scripts/voice-collect` SHALL read a plain or a zstd-compressed (`.jsonl.zst`) Codex rollout, and in it the voice lines (`realtime_item` lines of type `frame` with the channel `voice_transcript`, and of type `transcript_segment`) and the owner's typed turns (`item_completed` `UserMessage` items without a `<realtime_delegation>` wrapper), in their ordinal order. It SHALL print one timestamped turn, with its ordinals, per run of neighbouring voice lines of one speaker and one source, joined as written, and one turn per typed text; labelled "Me" for the user and "AI" for the assistant, text verbatim; the opening prompt (a typed text before any voice line) only by its first line and its length. It SHALL drop only an AI voice line that is only a backchannel (a default English list, replaced by `voice.backchannels` when set), and SHALL count the owner's and the interviewer's lines per source in the header and on standard error.
 
 #### Scenario: A backchannel and a short answer
 - **WHEN** the AI says only "Mm-hm." and the user says only "Yes."
@@ -19,9 +19,13 @@
 - **WHEN** a rollout holds an opening prompt, voice frames of both speakers and a text the owner typed after the voice chat
 - **THEN** the transcript shows the prompt's first line, every frame in ordinal order and the typed text as "Me (typed)", and the header counts each source
 
+#### Scenario: A compressed rollout
+- **WHEN** the rollout is `rollout-*.jsonl.zst`
+- **THEN** the transcript is the same as for the unpacked file, and a file that is neither UTF-8 text nor zstd exits 2 and says so
+
 #### Scenario: The newest voice chat
 - **WHEN** it runs with `--latest --since <time>`
-- **THEN** it reads the newest rollout under the Codex sessions folder that holds a voice line at or after that time, and exits 4 when none does
+- **THEN** it reads the newest rollout under the Codex sessions folder that holds a voice line at or after that time, plain or `.zst`, and exits 4 when none does
 
 ## ADDED Requirements
 
