@@ -668,6 +668,19 @@ EOS
   jq -n --arg c "$(printf "apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: wiki/h.md\n+plain notes\n*** End Patch\nEOF")" --arg d "$H" '{tool_name:"exec_command",cwd:$d,tool_input:{cmd:$c}}' > "$T/p8.json"
   expect "Codex hook blocks a shell heredoc apply_patch with a card" 2 hook "$T/p7.json"
   expect "Codex hook allows a clean shell heredoc apply_patch" 0 hook "$T/p8.json"
+  # Without jq every guard refuses (exit 2) instead of letting the call through; input jq cannot read is refused too.
+  NJ="$T/nojq"; mkdir -p "$NJ"
+  for t in bash sh env dirname cat awk grep sed perl git tr head ps; do x=$(command -v "$t") && ln -sf "$x" "$NJ/$t"; done
+  [ ! -e "$NJ/jq" ] && ! PATH="$NJ" "$NJ/sh" -c "command -v jq" >/dev/null 2>&1 && ok || bad "the no-jq PATH must hide jq"
+  expect "bash-guard without jq blocks a clean command" 2 sh -c 'PATH="$1" "$2" < "$3"' _ "$NJ" "$BG" "$T/p3.json"
+  PATH="$NJ" "$BG" < "$T/p3.json" 2>&1 | grep -q 'jq is not installed' && ok || bad "bash-guard without jq must name jq"
+  expect "sensitive-guard without jq blocks" 2 sh -c 'PATH="$1" "$2" < "$3"' _ "$NJ" "$SG" "$T/p6.json"
+  expect "Codex hook without jq blocks another tool" 2 sh -c 'PATH="$1" "$2" < "$3"' _ "$NJ" "$H/scripts/hooks/codex-pre-tool" "$T/p4.json"
+  printf 'not json' > "$T/bad.json"
+  expect "bash-guard blocks input that is not JSON" 2 sh -c '"$1" < "$2"' _ "$BG" "$T/bad.json"
+  expect "sensitive-guard blocks input that is not JSON" 2 sh -c '"$1" < "$2"' _ "$SG" "$T/bad.json"
+  expect "Codex hook blocks input that is not JSON" 2 sh -c '"$1" < "$2"' _ "$H/scripts/hooks/codex-pre-tool" "$T/bad.json"
+  expect "bash-guard still allows a payload with no command" 0 sh -c 'echo "{}" | "$1"' _ "$BG"
   for ev in SessionStart SessionEnd; do
     c=$(jq -r --arg e "$ev" '.hooks[$e][0].hooks[0].command' "$HJ")
     f=$(cd "$H/wiki/sub" && sh -c "printf '%s\n' $c" | head -1)

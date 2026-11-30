@@ -9,6 +9,9 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 IN=$(cat)
+# Without jq (or with input jq cannot read) the tool name is unknown: refuse rather than let every tool through.
+command -v jq >/dev/null 2>&1 || { echo "codex-pre-tool: blocked: jq is not installed, so the guards cannot read the tool call. Install jq (https://jqlang.org/download/)." >&2; exit 2; }
+printf '%s' "$IN" | jq empty >/dev/null 2>&1 || { echo "codex-pre-tool: blocked: the hook input could not be read as JSON." >&2; exit 2; }
 case "$(printf '%s' "$IN" | jq -r '.tool_name // empty' 2>/dev/null)" in
   Bash|exec_command|shell|local_shell)
     printf '%s' "$IN" | BASH_GUARD_SURFACE=codex "$HERE/bash-guard" || exit $?
