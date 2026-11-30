@@ -41,7 +41,7 @@
 - **THEN** it exits 4 and says so
 
 ### Requirement: HOME-493 An agent checks every voice transcript
-Before any answer is matched to a question, an agent with a fresh context SHALL read the whole raw rollout in chunks of at most 100 lines, every line and not a view filtered by type nor a parse of its own, SHALL list each chunk's line range with the owner lines found in it, and SHALL report the owner lines it confirmed in the transcript, any owner line missing from it, any line it holds that the rollout does not, and the lines it could not classify; its counts SHALL equal the transcript header's. A missing line SHALL be added from the raw rollout with its source and ordinal, an added line removed, and the collect step SHALL read only a transcript that passed this check.
+Before any answer is matched to a question, an agent with a fresh context SHALL read the whole raw rollout in chunks of at most 50 lines, every line and not a view filtered by type nor a parse of its own, SHALL list each chunk's line range with the owner lines found in it, and SHALL report the owner lines it confirmed in the transcript, any owner line missing from it, any line it holds that the rollout does not, and the lines it could not classify; its counts SHALL equal the transcript header's. A missing line SHALL be added from the raw rollout with its source and ordinal, an added line removed, and the collect step SHALL read only a transcript that passed this check.
 
 #### Scenario: A line the script missed
 - **WHEN** the agent finds an owner text in the rollout that the transcript does not hold
