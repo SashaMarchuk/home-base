@@ -260,27 +260,17 @@ def words(s):
 def placed(h, voice, index, at):
     """Every word of the handed text is in the owner's voice words, in order, near the
     text's own place in the rollout (WINDOW ordinals before it, a few after). The
-    voice may hold extra words between them (up to GAP); the first and the last word
-    may be pieces of a word (the voice layer cuts texts inside a word, with or
-    without "…"). A piece shorter than MIN_PIECE letters at either end of a longer
-    text is too short to place: when the text is not found whole, it is tried
-    without such end pieces."""
+    voice may hold extra words between them (up to GAP); a word split by a space in
+    the handed text may be one voice word; the first and the last word may be pieces
+    of a voice word (the voice layer cuts texts inside a word, with or without "…").
+    A piece shorter than MIN_PIECE letters counts only as the cut end of the voice
+    word right next to the rest of the text, never alone: a short whole word that the
+    voice lacks ("No") is reported."""
     w = words(h["text"])
     if not w:
         return True
     lo, hi = (h["order"] - WINDOW, h["order"] + WINDOW // 4) if h["order"] is not None else (None, None)
     near = lambda j: lo is None or lo <= at[j] <= hi
-    if found(w, voice, index, near):
-        return True
-    core = w
-    while len(core) > 1 and len(core[0]) < MIN_PIECE:
-        core = core[1:]
-    while len(core) > 1 and len(core[-1]) < MIN_PIECE:
-        core = core[:-1]
-    return core != w and found(core, voice, index, near)
-
-
-def found(w, voice, index, near):
     starts = set()
     for i, word in enumerate(w):
         for j in index.get(word, ()):
@@ -288,20 +278,29 @@ def found(w, voice, index, near):
                 starts.add(j - i)
     # the first and the last word may be pieces of a voice word, so they give starts too
     for i in {0, len(w) - 1}:
+        if len(w[i]) < MIN_PIECE and len(w) > 1:
+            continue  # a short end piece is found next to the other words' starts
         for j, v in enumerate(voice):
-            if near(j) and piece(w[i], v, i == 0, i == len(w) - 1):
+            if near(j) and piece(w[i], v, i == 0, i == len(w) - 1, False):
                 starts.add(j - i)
-    return any(align(w, voice, max(0, s0 - GAP)) for s0 in sorted(starts))
+    tried = set()
+    for s0 in sorted(starts):
+        for j0 in range(max(0, s0 - GAP), min(len(voice), s0 + 1)):
+            if j0 not in tried:
+                tried.add(j0)
+                if align(w, voice, j0):
+                    return True
+    return False
 
 
 def align(w, voice, j):
-    """w matches voice from about position j: each word in order, the voice may hold
-    up to GAP extra words before each, a word split by a space in the handed text (at
+    """w matches voice with its first word at position j, then each word in order; the
+    voice may hold up to GAP extra words before each later word, a word split by a space in the handed text (at
     a segment boundary) may be one voice word, and the edge words may be pieces."""
-    i = 0
+    i, prev, glued = 0, None, False  # prev: voice index of the last match; glued: next match must be adjacent
     while i < len(w):
-        limit = min(len(voice), j + GAP + 1)
-        used = 0
+        limit = min(len(voice), j + 1 if glued or i == 0 else j + GAP + 1)
+        used, short = 0, False
         while j < limit:
             v = voice[j]
             for k in (1, 2, 3):
@@ -309,7 +308,13 @@ def align(w, voice, j):
                     break
                 word = "".join(w[i:i + k])
                 last = i + k == len(w)
-                if v == word or (k == 1 and (i == 0 or last) and piece(word, v, i == 0, last)):
+                if v == word:
+                    used = k
+                    break
+                if k == 1 and (i == 0 or last) and piece(word, v, i == 0, last, len(w) > 1):
+                    short = len(word) < MIN_PIECE
+                    if short and last and i > 0 and j != prev + 1:
+                        continue  # a short end piece must sit right after the text's other words
                     used = k
                     break
             if used:
@@ -317,17 +322,21 @@ def align(w, voice, j):
             j += 1
         if not used:
             return False
+        glued = short and i == 0
+        prev = j
         i += used
         j += 1
     return True
 
 
-def piece(a, b, first, last):
+def piece(a, b, first, last, allow_short):
     """a and b are the same word cut on one side: the end of a word at the start of a
     text (first), the start of a word at its end (last); a one-word text may be cut on
-    either side. A piece shorter than MIN_PIECE letters never counts."""
+    either side. A piece shorter than MIN_PIECE letters counts only when allow_short."""
     short, long_ = sorted((a, b), key=len)
-    if len(short) < MIN_PIECE:
+    if len(short) < MIN_PIECE and not allow_short:
+        return False
+    if short == long_:
         return False
     return (first and long_.endswith(short)) or (last and long_.startswith(short))
 
