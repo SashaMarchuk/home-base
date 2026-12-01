@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: HOME-500 Heredoc text is no command
-The bash guard SHALL skip the body of a heredoc fed to a text-only command (`cat`, `tee`, `gh`, `git`, `home-log`, `pbcopy`, `wc`, `jq`, `grep`, `head`, `tail`, `sort`) when its delimiter is quoted (`<<'EOF'`, `<<"EOF"`, `<<\EOF`) and parsed exactly, and SHALL read every line as before when the delimiter is bare (the body expands), cannot be read as one plain word, the heredoc is fed to any other command, sits in a `$(…)` or backquotes whose command is not text-only, or its line pipes the text on (`|`, `<(`, `>(`).
+The bash guard SHALL skip the body of a heredoc fed to a text-only command (`cat`, `tee`, `gh`, `git`, `home-log`, `pbcopy`, `wc`, `jq`, `grep`, `head`, `tail`, `sort`) when its delimiter is quoted (`<<'EOF'`, `<<"EOF"`, `<<\EOF`) and parsed exactly, and SHALL read every line as before when the delimiter is bare (the body expands), cannot be read as one plain word, the heredoc is fed to any other command, sits in a `$(…)` or backquotes whose command is not text-only, its line pipes the text on (`|`, `<(`, `>(`) or goes on with a backslash, or any line before it is not a skipped heredoc or a bare closing `)`, `"` or backquote line.
 
 #### Scenario: A brief that mentions a kill
 - **WHEN** a session runs `cat > brief.md <<'EOF'` with a body line `kill 12345 only after the check`

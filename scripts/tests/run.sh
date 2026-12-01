@@ -412,7 +412,8 @@ if sel guards; then
            $'cat > b.md <<"EOF"\nkill the old tab later\nNever run kill -9 on a PID.\nEOF' \
            $'gh issue create --title t --body-file - <<"EOF"\npkill and killall are blocked\nEOF' \
            $'cat <<-\'EOF\'\n\tkill 12 later\n\tEOF\necho done' $'git commit -F - <<\\EOF\nkill 0 is refused\nEOF' "cat <<< 'kill 12'" \
-           $'gh pr create --title t --body "$(cat <<\'EOF\'\nNever kill 12 by hand.\nEOF\n)"' $'BODY=$(cat <<\'EOF\'\nkill 0 is refused\nEOF\n)' $'cat >&2 <<\'EOF\'\nkill 12 later\nEOF'; do
+           $'gh pr create --title t --body "$(cat <<\'EOF\'\nNever kill 12 by hand.\nEOF\n)"' $'BODY=$(cat <<\'EOF\'\nkill 0 is refused\nEOF\n)' $'cat >&2 <<\'EOF\'\nkill 12 later\nEOF' \
+           $'cat > a.md <<\'EOF\'\nkill 1 later\nEOF\ncat > b.md <<\'EOF\'\nkill 2 later\nEOF' $'gh pr create --body "$(cat <<\'EOF\'\nkill 3 later\nEOF\n)"\ngh issue comment 1 --body-file - <<\'EOF\'\nkill 4 later\nEOF'; do
     expect "bash-guard must allow heredoc text: $c" 0 sh -c 'jq -n --arg c "$1" "{tool_input:{command:\$c}}" | "$2"' _ "$c" "$BG"
   done
   for c in $'bash <<\'EOF\'\nkill -9 -1\nEOF' $'sh <<EOF\nkill 0\nEOF' $'cat <<EOF\n$(kill -9 -1)\nEOF' $'cat <<\'EOF\'\ntext\nEOF\nkill -9 -1' \
@@ -424,7 +425,8 @@ if sel guards; then
            $'cat <<\'END-TEXT\'\nhello\nEND-TEXT\nkill -9 -1' $'cat "$(sh -c "$(cat <<\'EOF\'\nkill -9 -1\nEOF\n)")"' \
            $'gh issue create --body "$(bash -c "$(cat <<\'EOF\'\nkill 0\nEOF\n)")"' $'x=$(eval "$(cat <<\'EOF\'\nkill 0\nEOF\n)")' \
            $'cat <<\'EOF\' \\\n| sh\nkill -9 -1\nEOF' $'exec 3> >(sh)\ncat <<\'EOF\' >&3\nkill 0\nEOF' $'coproc sh\ncat <<\'EOF\' >&"${COPROC[1]}"\nkill 0\nEOF' \
-           $'cat <<\'EOF\' >&3\nkill 0\nEOF'; do
+           $'cat <<\'EOF\' >&3\nkill 0\nEOF' $'eval "$(\ncat <<\'EOF\'\nkill -9 -1\nEOF\n)"' $'sh -c "\n$(cat <<\'EOF\'\nkill 0\nEOF\n)"' \
+           $'echo start\ncat <<\'EOF\'\nkill 0\nEOF'; do
     expect "bash-guard must block past heredoc text: $c" 2 sh -c 'jq -n --arg c "$1" "{tool_input:{command:\$c}}" | "$2"' _ "$c" "$BG"
   done
   for c in 'echo kill -1' 'kill -l' 'git push origin main' 'git push --force origin feature-x' 'gh issue list' 'echo kill me' 'git push origin base-fix' 'echo a 2>&1 &'; do
