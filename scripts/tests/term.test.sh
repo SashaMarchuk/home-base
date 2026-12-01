@@ -676,7 +676,10 @@ if command -v tmux >/dev/null 2>&1; then
   (
     export TERM_SH_LIB=1 TERM_SH_BACKEND=real HOME_ROOT=/leaked/home CLAUDE_CODE_SESSION_ID=leaked-id
     . "$TERM_SH"
-    be_open "printf '%s|%s|%s' \"\${HOME_ROOT:-unset}\" \"\${CLAUDE_CODE_SESSION_ID:-unset}\" \"\${HOME:-unset}\" > '$T/tmux-env'; sleep 5" "tmux:$envs" >/dev/null
+    # the variables are expanded by the shell that env -i starts (in single quotes, as in a real tab command),
+    # not by the shell tmux runs the line with
+    printf '%s\n' 'printf "%s|%s|%s" "${HOME_ROOT:-unset}" "${CLAUDE_CODE_SESSION_ID:-unset}" "${HOME:-unset}" > "$1"; sleep 5' > "$T/env-probe"
+    be_open "/bin/sh $(shq "$T/env-probe") $(shq "$T/tmux-env")" "tmux:$envs" >/dev/null
   )
   n=0; while [ ! -s "$T/tmux-env" ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
   tmux kill-session -t "=$envs" 2>/dev/null
