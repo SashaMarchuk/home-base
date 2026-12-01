@@ -896,11 +896,17 @@ reset; new_tab --issue 31; WSID=$SID; WPID=$PID; new_tab --issue 12; issue 12 fi
 check "r18 a worker (by its session id) closing another session -> refused" [ "$(CLAUDE_CODE_SESSION_ID=$WSID /bin/bash "$TERM_SH" close "$TTY" 2>/dev/null; echo $?)" = 3 ]
 check "r18 a worker parking another session -> refused" [ "$(CLAUDE_CODE_SESSION_ID=$WSID /bin/bash "$TERM_SH" park "$TTY" --issue 12 2>/dev/null; echo $?)" = 3 ]
 fproc 901 "$WPID" "/bin/bash $TERM_SH close $TTY"; printf '901' > "$TERM_FAKE_DIR/self-pid"
+printf '%s' "$(cat "$TERM_FAKE_DIR/proc/$WPID/tty")" > "$TERM_FAKE_DIR/proc/901/tty"
 check "r18 a worker (by the process walk) closing another session -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
 check "r18 worker call: nothing typed" [ -z "$(keys)" ]
 check "r18 worker call: home-log not called" [ ! -f "$T/home-log.calls" ]
 rm -f "$TERM_FAKE_DIR/self-pid"
 check "r18 the orchestrator (not a registered worker) closes it" ts close "$TTY"
+reset; new_tab --issue 31; WSID=$SID; WPID=$PID; WTTY=$TTY; new_tab --issue 12; issue 12 final
+rm -rf "$TERM_FAKE_DIR/proc/$WPID"   # the worker died outside term.sh; its entry is still open
+fproc 903 1 "claude"; printf '%s' "$WTTY" > "$TERM_FAKE_DIR/proc/903/tty"; fproc 904 903 "/bin/bash $TERM_SH close $TTY"; printf '904' > "$TERM_FAKE_DIR/self-pid"
+check "r18 a stale worker entry on a reused tty does not block the orchestrator" ts close "$TTY"
+rm -f "$TERM_FAKE_DIR/self-pid"
 SIB="$T/sibling home"; mkdir -p "$SIB/.local"; printf 'repo=test/sib\n' > "$SIB/home.config"
 reset "homes.sib.repo=test/sib" "homes.sib.path=$SIB" "homes.sib.role=peer"; new_tab --issue 12; issue 12 final
 jq -n --arg t ttyz9 '[{session_id: "sib-worker-1", tty: $t, pid: 902, role: "worker", closed: null}]' > "$SIB/.local/registry.json"

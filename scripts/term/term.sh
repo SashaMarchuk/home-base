@@ -1301,7 +1301,7 @@ related_registries() { # -> the registry file of each related home with a local 
 
 not_caller() { # after resolve: refuse the session that runs this call (an orchestrator never closes or parks itself),
   # and refuse every call from a worker this home or a related home opened: only an orchestrator or the owner closes or parks
-  local w r
+  local w r kind tty pid match
   find_caller
   if is_caller "$T_TTY" || { [ -n "$T_SID" ] && { [ "$T_SID" = "${CLAUDE_CODE_SESSION_ID:-}" ] || [ "$T_SID" = "${CODEX_THREAD_ID:-}" ]; }; }; then
     die 3 "the tab on $T_TTY runs the session that called this; it never closes or parks itself"
@@ -1310,11 +1310,24 @@ not_caller() { # after resolve: refuse the session that runs this call (an orche
   while IFS= read -r r; do
     [ -n "$r" ] || continue
     [ -f "$r" ] || continue
+    # an open worker entry named by the caller's session id, or on a caller tty whose recorded process still runs
+    # there with its recorded command (a stale entry on a reused tty is no evidence)
     w=$(jq -r --arg t " $CALLER_TTYS " --arg a "${CLAUDE_CODE_SESSION_ID:-}" --arg b "${CODEX_THREAD_ID:-}" '
-      [.[] | select(.closed == null and (.role // "worker") == "worker")
-           | select(. as $e | ($t | contains(" " + ($e.tty // "-") + " ")) or ($e.session_id != null and ($e.session_id == $a or $e.session_id == $b)))] | length' "$r" 2>/dev/null) ||
+      .[] | select(.closed == null and .lost == null and (.role // "worker") == "worker")
+          | if (.session_id != null and (.session_id == $a or .session_id == $b)) then "sid - - -"
+            elif (. as $e | $t | contains(" " + ($e.tty // "-") + " ")) then "tty \(.tty) \(.pid // "-") \(.match // "-")"
+            else empty end' "$r" 2>/dev/null) ||
       die 3 "cannot read $r to check the calling session; not acting"
-    [ "${w:-0}" = 0 ] || die 3 "called from a worker session (registry $r); only the orchestrator or the owner closes or parks a session"
+    while read -r kind tty pid match; do
+      [ -n "$kind" ] || continue
+      if [ "$kind" = tty ]; then
+        case "$pid" in ''|-|*[!0-9]*) continue ;; esac
+        [ "$(be_pid_tty "$pid")" = "$tty" ] && pid_alive_as "$pid" "$match" || continue
+      fi
+      die 3 "called from a worker session (registry $r); only the orchestrator or the owner closes or parks a session"
+    done <<EOW
+$w
+EOW
   done <<EOF
 $REG
 $(related_registries)
