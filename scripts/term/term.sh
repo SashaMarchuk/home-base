@@ -104,7 +104,7 @@
 #    it refuses when no dialog or no free-text row is open and never picks a listed option
 # 17 send --cancel-dialog presses Esc once on a dialog open on that tab (when the owner says to
 #    dismiss it) and checks that the dialog closed
-# 18 close and park refuse the session that runs the call; after the session's process is gone they TERM its own
+# 18 close and park refuse the session that runs the call and any call from a worker this home opened; after the session's process is gone they TERM its own
 #    helpers that still run (processes below it matching term.helpers_re, and their children), each by exact PID
 #    and only while its command line is the one listed before the exit
 #
@@ -1277,11 +1277,22 @@ codex_same_thread() { # a Codex tab is acted on only while its record still name
     die 3 "the Codex tab on $T_TTY no longer matches its thread record; it is listed only and nothing is typed"
 }
 
-not_caller() { # after resolve: refuse the session that runs this call (an orchestrator never closes or parks itself)
+not_caller() { # after resolve: refuse the session that runs this call (an orchestrator never closes or parks itself),
+  # and refuse every call from a worker this home opened: only the orchestrator or the owner closes or parks a session
+  local t w
   find_caller
   if is_caller "$T_TTY" || { [ -n "$T_SID" ] && { [ "$T_SID" = "${CLAUDE_CODE_SESSION_ID:-}" ] || [ "$T_SID" = "${CODEX_THREAD_ID:-}" ]; }; }; then
     die 3 "the tab on $T_TTY runs the session that called this; it never closes or parks itself"
   fi
+  for t in $CALLER_TTYS; do
+    w=$(reg_read -r --arg t "$t" '[.[] | select(.tty == $t and .closed == null and (.role // "worker") == "worker")] | length')
+    [ "${w:-0}" = 0 ] || die 3 "called from a worker session (on $t); only the orchestrator or the owner closes or parks a session"
+  done
+  for t in "${CLAUDE_CODE_SESSION_ID:-}" "${CODEX_THREAD_ID:-}"; do
+    [ -n "$t" ] || continue
+    w=$(reg_read -r --arg s "$t" '[.[] | select(.session_id == $s and .closed == null and (.role // "worker") == "worker")] | length')
+    [ "${w:-0}" = 0 ] || die 3 "called from a worker session ($t); only the orchestrator or the owner closes or parks a session"
+  done
   return 0
 }
 

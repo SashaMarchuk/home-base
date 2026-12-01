@@ -15,12 +15,16 @@
 - **WHEN** the recorded pane id no longer runs on the recorded tty
 - **THEN** the verb finds no live tab and nothing is typed
 
-### Requirement: HOME-497 Never the calling session
-`term.sh close` and `term.sh park` SHALL exit 3 with nothing typed and nothing recorded when the target tab runs the session that called them, found by the first agent process above the call or by `CLAUDE_CODE_SESSION_ID` / `CODEX_THREAD_ID`.
+### Requirement: HOME-497 Never the calling session, never from a worker
+`term.sh close` and `term.sh park` SHALL exit 3 with nothing typed and nothing recorded when the target tab runs the session that called them, or when the calling session is an open worker of this home's registry, the calling session found by the first agent process above the call or by `CLAUDE_CODE_SESSION_ID` / `CODEX_THREAD_ID`.
 
 #### Scenario: An orchestrator closes itself
 - **WHEN** an orchestrator runs `term.sh close <its own tty>`
 - **THEN** close exits 3 and the session keeps running
+
+#### Scenario: A worker closes a sibling
+- **WHEN** a worker that `term.sh open` started runs `term.sh close` or `park` on another session
+- **THEN** it exits 3, nothing is typed and nothing is written to the issue
 
 ### Requirement: HOME-498 The session's helpers go with it
 After `close` or `park` has seen the session's process exit, `term.sh` SHALL send TERM to each helper of that session that still runs: a process below the session whose command, or the command of a process between it and the session, matches `term.helpers_re` (extended regex, case-insensitive; default `playwright|mcp|modelcontextprotocol`; empty turns it off). The list SHALL be taken before the exit command is typed; a helper SHALL be signalled by its exact PID and only while its command line is the same as in the list. Nothing is signalled when close or park refuses.
