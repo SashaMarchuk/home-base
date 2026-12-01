@@ -12,7 +12,7 @@ Take a release into your home with `scripts/base-update` (see "Take base updates
 
 ### Changed
 - Orchestrate section 9: an agent checks every voice transcript against the raw rollout, in chunks, before any answer is matched; the collect step reads only a checked transcript (HOME-493). The transcript lines now read `**[hh:mm:ss] Me** #n: text`.
-- Orchestrate section 9: every interview prompt tells the interviewer to ask one decision per turn, give each spoken item its own context, say which item and option each answer maps to (asking when unsure), and end with a check that every item got an answer (HOME-494).
+- Orchestrate section 9: every interview prompt tells the interviewer to ask one decision per turn, give each spoken item its own context, say which item and option each answer maps to (asking when unsure), and end with a check that every item got an answer (HOME-495).
 - OpenSpec change `voice-frames`.
 
 ## [1.4.1] - 2026-11-27
