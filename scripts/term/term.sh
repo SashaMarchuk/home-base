@@ -1113,6 +1113,14 @@ EOF
   echo "$out"
 }
 
+tmux_again() { # tmux_again <session id> -> "tmux:<free name>" when the session last ran in a tmux pane; rc 1 otherwise
+  # (resume, thaw and reopen bring such a session back into tmux, never into a terminal window)
+  local w
+  w=$(reg_read -r --arg s "$1" '[.[] | select(.session_id == $s)] | last | .window // empty')
+  case "$w" in tmux:*) ;; *) return 1 ;; esac
+  printf 'tmux:%s\n' "$(be_tmux_name "$(tmux_base "$(reg_read -r --arg s "$1" '[.[] | select(.session_id == $s)] | last | .issue // empty')")")"
+}
+
 tmux_base() { # tmux_base <issue> -> "<home folder>-<issue>" (or "-worker"), letters, digits, - and _ only
   printf '%s-%s\n' "$(basename "$HOME_ROOT")" "${1:-worker}" | LC_ALL=C tr -c 'A-Za-z0-9_\n-' '-'
 }
@@ -1277,22 +1285,36 @@ codex_same_thread() { # a Codex tab is acted on only while its record still name
     die 3 "the Codex tab on $T_TTY no longer matches its thread record; it is listed only and nothing is typed"
 }
 
+related_registries() { # -> the registry file of each related home with a local path (homes.<name>.path), one per line
+  local f n p
+  for n in $(for f in "$HOME_ROOT/home.config" "$HOME_ROOT/.local/config"; do
+      [ -f "$f" ] && sed -n 's/^[[:space:]]*homes\.\([A-Za-z0-9_-]*\)\.path[[:space:]]*=.*/\1/p' "$f"
+    done | sort -u); do
+    p=$(cfg "homes.$n.path"); [ -n "$p" ] && printf '%s/.local/registry.json\n' "$p"
+  done
+  return 0
+}
+
 not_caller() { # after resolve: refuse the session that runs this call (an orchestrator never closes or parks itself),
-  # and refuse every call from a worker this home opened: only the orchestrator or the owner closes or parks a session
-  local t w
+  # and refuse every call from a worker this home or a related home opened: only an orchestrator or the owner closes or parks
+  local w r
   find_caller
   if is_caller "$T_TTY" || { [ -n "$T_SID" ] && { [ "$T_SID" = "${CLAUDE_CODE_SESSION_ID:-}" ] || [ "$T_SID" = "${CODEX_THREAD_ID:-}" ]; }; }; then
     die 3 "the tab on $T_TTY runs the session that called this; it never closes or parks itself"
   fi
-  for t in $CALLER_TTYS; do
-    w=$(reg_read -r --arg t "$t" '[.[] | select(.tty == $t and .closed == null and (.role // "worker") == "worker")] | length')
-    [ "${w:-0}" = 0 ] || die 3 "called from a worker session (on $t); only the orchestrator or the owner closes or parks a session"
-  done
-  for t in "${CLAUDE_CODE_SESSION_ID:-}" "${CODEX_THREAD_ID:-}"; do
-    [ -n "$t" ] || continue
-    w=$(reg_read -r --arg s "$t" '[.[] | select(.session_id == $s and .closed == null and (.role // "worker") == "worker")] | length')
-    [ "${w:-0}" = 0 ] || die 3 "called from a worker session ($t); only the orchestrator or the owner closes or parks a session"
-  done
+  # the caller is looked up in this home's registry and in those of the related homes (homes.<name>.path)
+  while IFS= read -r r; do
+    [ -n "$r" ] || continue
+    [ -f "$r" ] || continue
+    w=$(jq -r --arg t " $CALLER_TTYS " --arg a "${CLAUDE_CODE_SESSION_ID:-}" --arg b "${CODEX_THREAD_ID:-}" '
+      [.[] | select(.closed == null and (.role // "worker") == "worker")
+           | select(. as $e | ($t | contains(" " + ($e.tty // "-") + " ")) or ($e.session_id != null and ($e.session_id == $a or $e.session_id == $b)))] | length' "$r" 2>/dev/null) ||
+      die 3 "cannot read $r to check the calling session; not acting"
+    [ "${w:-0}" = 0 ] || die 3 "called from a worker session (registry $r); only the orchestrator or the owner closes or parks a session"
+  done <<EOF
+$REG
+$(related_registries)
+EOF
   return 0
 }
 
@@ -1369,6 +1391,8 @@ cmd_park() {
   not_caller
   [ "$adopt" = 1 ] && adopt_target "$target"
   [ "$T_REG" = 1 ] || [ "$ADOPT_NEW" = 1 ] || die 3 "park works only on tabs this home opened (the owner's own tab needs --adopt)"
+  [ "$T_ADOPTED" = 0 ] || [ "$adopt" = 1 ] ||
+    die 3 "the tab on $T_TTY is the owner's own (recorded with --adopt); park it only when the owner named it, with --adopt"
   has_resume || die 3 "park needs a session whose id is known (launched with one, or named in its session file)"
   [ "$T_ALIVE" = 1 ] || die 4 "session $T_SID is not running"
   follow_live
@@ -1495,7 +1519,7 @@ run_has_question() { # run_has_question <repo> <n> <run id>: 0 when the run's la
 }
 
 cmd_resume() {
-  local sid line role issue msg="" silent=0 nopt=0 rgroup rwin rplace prompt=""
+  local sid line role issue msg="" silent=0 nopt=0 rgroup rwin rplace prompt="" out
   [ $# -ge 1 ] || die 2 "usage: resume <session_id> [--message TEXT | --silent]"
   sid=$1; shift
   while [ $# -gt 0 ]; do
@@ -1535,6 +1559,7 @@ cmd_resume() {
   rplace=$(role_window "$role")
   [ -z "$rplace" ] && [ -n "$rgroup" ] && group_known "$rgroup" && rplace=$rgroup
   [ -n "$rplace" ] && rwin=$(window_for_group "$rplace" "$(survey_json)")
+  out=$(tmux_again "$sid") && rwin=$out
   reg_lock || die 3 "could not lock the registry"
   if [ "$role" = worker ] && [ "$(count_live_workers)" -ge "$(cfg term.max_workers 4)" ]; then
     reg_unlock; die 3 "worker cap reached; not resuming"

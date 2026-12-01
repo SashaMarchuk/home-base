@@ -871,6 +871,9 @@ TTY1=$TTY; new_tab --issue 12 --tmux
 check "r18 open --tmux: a name in use gets a suffix" [ "$(jq -r '.[1].window' "$REG")" = "tmux:home-12-2" ]
 reset; new_tab --tmux
 check "r18 open --tmux without an issue" [ "$(jq -r '.[0].window' "$REG")" = "tmux:home-worker" ]
+reset; new_tab --issue 12 --tmux; claim 12 "$SID"; ts park "$TTY" --issue 12 >/dev/null 2>&1
+check "r18 resume of a parked tmux worker -> back in tmux" ts resume "$SID" --silent
+check "r18 resumed tmux worker: a new detached tmux session, no terminal window" [ "$(jq -r --arg s "$SID" '[.[] | select(.session_id == $s)] | last | .window' "$REG")" = "tmux:home-12-2" ]
 reset term.groups=g1 "term.group.g1.cwd=$WORK"; new_tab --issue 12 --tmux; new_tab --issue 13
 check "r18 groups: a plain open after a tmux one never lands in the tmux session" [ "$(jq -r '.[1].window' "$REG")" != "tmux:home-12" ] && [ "$(jq -r '.[1].window | startswith("tmux:")' "$REG")" = false ]
 check "r18 groups: the tmux session got no second pane" [ "$(grep -c . "$TERM_FAKE_DIR/tmux-sessions")" = 1 ]
@@ -898,6 +901,18 @@ check "r18 worker call: nothing typed" [ -z "$(keys)" ]
 check "r18 worker call: home-log not called" [ ! -f "$T/home-log.calls" ]
 rm -f "$TERM_FAKE_DIR/self-pid"
 check "r18 the orchestrator (not a registered worker) closes it" ts close "$TTY"
+SIB="$T/sibling home"; mkdir -p "$SIB/.local"; printf 'repo=test/sib\n' > "$SIB/home.config"
+reset "homes.sib.repo=test/sib" "homes.sib.path=$SIB" "homes.sib.role=peer"; new_tab --issue 12; issue 12 final
+jq -n --arg t ttyz9 '[{session_id: "sib-worker-1", tty: $t, pid: 902, role: "worker", closed: null}]' > "$SIB/.local/registry.json"
+check "r18 a worker of a related home closing a session here -> refused" [ "$(CLAUDE_CODE_SESSION_ID=sib-worker-1 /bin/bash "$TERM_SH" close "$TTY" 2>/dev/null; echo $?)" = 3 ]
+check "r18 related-home worker: nothing typed" [ -z "$(keys)" ]
+printf 'not json' > "$SIB/.local/registry.json"
+check "r18 a related registry that cannot be read -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+rm -f "$SIB/.local/registry.json"
+reset; hand_tab ttyh1 702 "claude --resume $HSID"; claim 21 "$HSID"; ts adopt ttyh1 >/dev/null 2>&1
+check "r18 park of a recorded owner tab without --adopt -> refused" [ "$(rc_of ts park ttyh1 --issue 21)" = 3 ]
+check "r18 owner tab: home-log not called" [ ! -f "$T/home-log.calls" ]
+check "r18 owner tab still alive" alive 702
 reset; new_tab --issue 12; issue 12 final
 fproc 61001 "$PID" "node /x/node_modules/@playwright/mcp/cli.js --user-data-dir /x/pw-1"
 fproc 61002 61001 "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta --user-data-dir=/x/pw-1"
