@@ -5,7 +5,6 @@
 {"timestamp":"2026-01-05T10:00:10.000Z","ordinal":4,"type":"realtime_item","payload":{"id":"seg-01","realtime_session_id":"rt-1","type":"transcript_segment","role":"assistant","text":" First question: which shelf gets the new labels?"}}
 {"timestamp":"2026-01-05T10:00:20.000Z","ordinal":6,"type":"realtime_item","payload":{"id":"seg-03","realtime_session_id":"rt-1","type":"transcript_segment","role":"assistant","text":" Mm-hm."}}
 {"timestamp":"2026-01-05T10:00:15.000Z","ordinal":5,"type":"realtime_item","payload":{"id":"seg-02","realtime_session_id":"rt-1","type":"transcript_segment","role":"user","text":" The top shelf, the one with the jars."}}
-not a json line
 {"timestamp":"2026-01-05T10:00:25.000Z","ordinal":7,"type":"realtime_item","payload":{"id":"seg-04","realtime_session_id":"rt-1","type":"transcript_segment","role":"user","text":" And the lable maker stays in the drawer."}}
 {"timestamp":"2026-01-05T10:00:30.000Z","ordinal":8,"type":"realtime_item","payload":{"id":"seg-05","realtime_session_id":"rt-1","type":"transcript_segment","role":"assistant","text":" Noted, I will wri"}}
 {"timestamp":"2026-01-05T10:00:31.000Z","ordinal":9,"type":"realtime_item","payload":{"id":"seg-06","realtime_session_id":"rt-1","type":"transcript_segment","role":"assistant","text":"te that down."}}
