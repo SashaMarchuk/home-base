@@ -670,6 +670,20 @@ check "r12 lint catches a signal outside pid_kill and stop_helpers" signals_outs
 ) > "$T/r12" 2>&1
 check "r12 real process: match killed, mismatch refused ($(tr '\n' ';' < "$T/r12"))" [ ! -s "$T/r12" ]
 
+# a real tmux pane starts with a clean environment: nothing of the launching home leaks into it (HOME-496)
+if command -v tmux >/dev/null 2>&1; then
+  envs="hbtest-env-$$"
+  (
+    export TERM_SH_LIB=1 TERM_SH_BACKEND=real HOME_ROOT=/leaked/home CLAUDE_CODE_SESSION_ID=leaked-id
+    . "$TERM_SH"
+    be_open "printf '%s|%s|%s' \"\${HOME_ROOT:-unset}\" \"\${CLAUDE_CODE_SESSION_ID:-unset}\" \"\${HOME:-unset}\" > '$T/tmux-env'; sleep 5" "tmux:$envs" >/dev/null
+  )
+  n=0; while [ ! -s "$T/tmux-env" ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+  tmux kill-session -t "=$envs" 2>/dev/null
+  IFS='|' read -r e_root e_sid e_home < "$T/tmux-env" 2>/dev/null
+  check "r18 real tmux pane: no HOME_ROOT or session id of the launcher, HOME kept ($(cat "$T/tmux-env" 2>/dev/null))" test "${e_root:-}" = unset -a "${e_sid:-}" != leaked-id -a "${e_home:-}" = "$HOME"
+fi
+
 # ---------------------------------------------------------------- rule 13: no underscore function names
 for f in "$ROOT"/scripts/term/*.sh "$FAKE" "$ROOT"/scripts/tests/*.test.sh; do check "r13 ${f##*/} has no underscore functions" lint_underscore "$f"; done
 printf '%s() { :; }\n' "_hidden" > "$T/bad-fn"

@@ -197,6 +197,17 @@ tmux_tabs() { # -> "tmux:<pane id> <tty> tmux:<session id>" per pane of the tmux
   tmux list-panes -a -F 'tmux:#{pane_id} #{pane_tty} tmux:#{session_id}' 2>/dev/null | sed 's# /dev/# #'
   return 0
 }
+tmux_env() { # -> "env -i NAME='value' ..." with the login basics only, as a new terminal tab starts
+  local out="env -i TERM=xterm-256color"
+  [ -n "${HOME:-}" ] && out="$out HOME=$(shq "$HOME")"
+  [ -n "${USER:-}" ] && out="$out USER=$(shq "$USER")"
+  [ -n "${LOGNAME:-}" ] && out="$out LOGNAME=$(shq "$LOGNAME")"
+  [ -n "${SHELL:-}" ] && out="$out SHELL=$(shq "$SHELL")"
+  [ -n "${LANG:-}" ] && out="$out LANG=$(shq "$LANG")"
+  [ -n "${TMPDIR:-}" ] && out="$out TMPDIR=$(shq "$TMPDIR")"
+  [ -n "${SSH_AUTH_SOCK:-}" ] && out="$out SSH_AUTH_SOCK=$(shq "$SSH_AUTH_SOCK")"
+  printf '%s\n' "$out"
+}
 tmux_key() { case "$1" in cr) echo Enter ;; esc) echo Escape ;; bs) echo BSpace ;; *) return 1 ;; esac; }
 
 be_screen() { # be_screen <tty> <tab> -> screen text; rc 4 when the tab is gone
@@ -234,7 +245,10 @@ be_open() { # be_open <tab command> [<window id>|new|current|tmux:<session name>
     tmux:*)
       printf '%s' "${2#tmux:}" | grep -Eq '^[A-Za-z0-9_-]+$' || return 1   # a name from open --tmux only, never a pane's window id
       command -v tmux >/dev/null 2>&1 || return 1
-      out=$(tmux new-session -d -s "${2#tmux:}" -x 200 -y 50 -P -F '#{pane_id} #{pane_tty} #{session_id}' "$1" 2>/dev/null) || return 1
+      # A tmux server hands its own environment (the home that started it: HOME_ROOT, a session id, ...) to every
+      # pane. Start from an empty one with only the login basics, as a new terminal tab does; the login shell of the
+      # tab command builds the rest.
+      out=$(tmux new-session -d -s "${2#tmux:}" -x 200 -y 50 -P -F '#{pane_id} #{pane_tty} #{session_id}' "$(tmux_env) $1" 2>/dev/null) || return 1
       read -r p t w <<EOF
 $out
 EOF
