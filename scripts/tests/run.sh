@@ -409,14 +409,19 @@ if sel guards; then
   done
   # heredoc text fed to a text-only command is no command (a brief, an issue body); fed to a shell, piped on or with $( it is read
   for c in $'cat > brief.md <<\'EOF\'\nThe worker must not kill the session.\nkill 12345 only after the check\nEOF' \
-           $'cat > b.md <<EOF\nkill the old tab later\nNever run kill -9 on a PID.\nEOF' \
+           $'cat > b.md <<"EOF"\nkill the old tab later\nNever run kill -9 on a PID.\nEOF' \
            $'gh issue create --title t --body-file - <<"EOF"\npkill and killall are blocked\nEOF' \
-           $'cat <<-\'EOF\'\n\tkill 12 later\n\tEOF\necho done' $'git commit -F - <<\\EOF\nkill 0 is refused\nEOF' "cat <<< 'kill 12'"; do
+           $'cat <<-\'EOF\'\n\tkill 12 later\n\tEOF\necho done' $'git commit -F - <<\\EOF\nkill 0 is refused\nEOF' "cat <<< 'kill 12'" \
+           $'gh pr create --title t --body "$(cat <<\'EOF\'\nNever kill 12 by hand.\nEOF\n)"' $'BODY=$(cat <<\'EOF\'\nkill 0 is refused\nEOF\n)'; do
     expect "bash-guard must allow heredoc text: $c" 0 sh -c 'jq -n --arg c "$1" "{tool_input:{command:\$c}}" | "$2"' _ "$c" "$BG"
   done
   for c in $'bash <<\'EOF\'\nkill -9 -1\nEOF' $'sh <<EOF\nkill 0\nEOF' $'cat <<EOF\n$(kill -9 -1)\nEOF' $'cat <<\'EOF\'\ntext\nEOF\nkill -9 -1' \
            $'cat <<\'EOF\' | bash\nkill -9 -1\nEOF' $'tee >(sh) <<\'EOF\'\nkill 0\nEOF' $'python3 - <<\'PY\'\npkill x\nPY' $'cat <<-\'EOF\'\n\ttext\n\tEOF\nkill -9 -1' \
-           $'x=$(cat <<\'EOF\'\na\nEOF\n); kill -9 -1' $'cat <<\'A\' <<\'B\'\ntext kill 1\nA\ntext\nB\nkill 0'; do
+           $'x=$(cat <<\'EOF\'\na\nEOF\n); kill -9 -1' $'cat <<\'A\' <<\'B\'\ntext kill 1\nA\ntext\nB\nkill 0' \
+           $'cat <<\'EOF-1\'\ntext\nEOF-1\nkill -9 -1' $'cat <<E"O"F\ntext\nEOF\nkill -9 -1' $'cat <<\'EOF\'\nkill 0' \
+           $'sh -c "$(cat <<\'EOF\'\nkill -9 -1\nEOF\n)"' $'eval "$(cat <<\'EOF\'\nkill 0\nEOF\n)"' $'$(cat <<\'EOF\'\nkill -9 -1\nEOF\n)' \
+           $'bash -c "`cat <<\'EOF\'\nkill 0\nEOF\n`"' $'cat <<EOF\n$(\nkill -9 -1\n)\nEOF' $'cat > b.md <<EOF\nkill the old tab later\nEOF' \
+           $'cat <<\'END-TEXT\'\nhello\nEND-TEXT\nkill -9 -1'; do
     expect "bash-guard must block past heredoc text: $c" 2 sh -c 'jq -n --arg c "$1" "{tool_input:{command:\$c}}" | "$2"' _ "$c" "$BG"
   done
   for c in 'echo kill -1' 'kill -l' 'git push origin main' 'git push --force origin feature-x' 'gh issue list' 'echo kill me' 'git push origin base-fix' 'echo a 2>&1 &'; do

@@ -15,8 +15,9 @@
 # and where a plain word follows kill and no bare number or variable comes after it.
 # Heredoc text is not a command: the body of a heredoc fed to a text-only command (cat, tee, gh, git,
 # home-log, pbcopy, wc, jq, grep, head, tail, sort) is skipped when its delimiter is quoted (<<'EOF', <<"EOF",
-# <<\EOF); with a bare delimiter only its lines with $( or a backquote are read. A heredoc fed to anything else
-# (a shell, an interpreter, xargs) is read line by line as before.
+# <<\EOF), so nothing in it expands. A bare delimiter (the shell expands $( ) in the body), a heredoc fed to
+# anything else (a shell, an interpreter, xargs), a pipe on its line, or a delimiter the guard cannot read: the
+# whole command is read line by line as before.
 # Not seen: a kill inside a script file or another interpreter. The agent session is the
 # nearest process above the hook whose command is named exactly claude or codex.
 # The command is .tool_input.command (Claude Code, Codex Bash) or .tool_input.cmd
@@ -35,18 +36,25 @@ CMD=$(jq -r '.tool_input.command // .tool_input.cmd // empty
 [ -n "$CMD" ] || exit 0
 # SCAN: the command with the text of heredocs fed to text-only commands taken out (see the header).
 SCAN=$(printf '%s\n' "$CMD" | awk '
-  function sink(pre,   w, n, a) {   # the first word of the simple command before "<<" is a text-only command
-    n = split(pre, a, /[;&|(]/); w = a[n]
-    sub(/^[[:space:]]+/, "", w)
+  function word(seg,   w) {   # the command word of a simple command: assignments and leading blanks dropped, no path
+    w = seg; sub(/^[[:space:]]+/, "", w)
     while (w ~ /^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+/) sub(/^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+/, "", w)
+    if (w ~ /^[A-Za-z_][A-Za-z0-9_]*=/) return "="   # only an assignment: x=$(cat <<EOF ...) keeps text
     sub(/[[:space:]].*$/, "", w); sub(/^.*\//, "", w)
-    return w ~ /^(cat|tee|gh|git|home-log|pbcopy|wc|jq|grep|head|tail|sort)$/
+    return w
+  }
+  function istext(w) { return w ~ /^(cat|tee|gh|git|home-log|pbcopy|wc|jq|grep|head|tail|sort|=)$/ }
+  function sink(pre,   n, a, i, outer) {   # the command fed by "<<" is text-only, and so is the command around a $( or ` it sits in
+    n = split(pre, a, /[;&|(`]/); if (!istext(word(a[n]))) return 0
+    i = index(pre, "$("); if (index(pre, "`") && (!i || index(pre, "`") < i)) i = index(pre, "`")
+    if (!i) return 1
+    outer = substr(pre, 1, i - 1); n = split(outer, a, /[;&|(]/)
+    return a[n] ~ /[^[:space:]]/ && istext(word(a[n])) || a[n] ~ /^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=$/
   }
   q > 0 {   # inside a heredoc body
     t = $0; if (strip[1]) sub(/^\t+/, "", t)
     if (t == dl[1]) { print; for (i = 1; i < q; i++) { dl[i] = dl[i + 1]; qt[i] = qt[i + 1]; sk[i] = sk[i + 1]; strip[i] = strip[i + 1] } q--; next }
-    if (!sk[1]) print
-    else if (!qt[1] && ($0 ~ /\$\(/ || index($0, "`") > 0)) print
+    if (!sk[1] || !qt[1]) print
     next
   }
   { print; rest = $0; pre = ""; first = q + 1
@@ -54,6 +62,7 @@ SCAN=$(printf '%s\n' "$CMD" | awk '
       op = substr(rest, RSTART, RLENGTH); before = substr(rest, 1, RSTART - 1)
       if (substr(before, length(before), 1) == "<" || substr(rest, RSTART + RLENGTH - 1 + 1, 1) == "<") { pre = pre before op; rest = substr(rest, RSTART + RLENGTH); continue }
       pre = pre before; rest = substr(rest, RSTART + RLENGTH)
+      if (rest != "" && rest !~ /^[[:space:];&|<>)]/) bad = 1   # a delimiter that is not one plain word: read the whole command
       q++; strip[q] = (op ~ /^<<-/); qt[q] = (op ~ /["\047\\]/)
       d = op; sub(/^<<-?[[:space:]]*(\\|["\047])?/, "", d); sub(/["\047]$/, "", d); dl[q] = d
       sk[q] = sink(pre)
@@ -61,7 +70,10 @@ SCAN=$(printf '%s\n' "$CMD" | awk '
     }
     # the text goes on to another command (a pipe, a process substitution): read it as before
     if ($0 ~ /\||[<>]\(/) for (i = first; i <= q; i++) sk[i] = 0
-  }')
+  }
+  END { if (q > 0 || bad) print "@@bash-guard: read the whole command@@" }') || SCAN=""
+# Unsure (awk failed, printed nothing, a delimiter it could not read or a heredoc it never saw end): read everything.
+case "$SCAN" in ''|*"@@bash-guard: read the whole command@@"*) SCAN=$CMD ;; esac
 block() { echo "bash-guard: blocked: $1. $2" >&2; exit 2; }
 # pkill and killall anywhere (a path prefix, bash -c, sudo, xargs) are kills by pattern.
 printf '%s\n' "$SCAN" | grep -qE '(^|[^A-Za-z0-9_.-])(pkill|killall)([^A-Za-z0-9_-]|$)' && block "kill by pattern" "Kill exact PIDs only (rule 9)."

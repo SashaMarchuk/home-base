@@ -426,7 +426,8 @@ cmd_regroup() {
   # by their cwd's group; a registered tab planned to leave does not count) is no group's window: its registered
   # tabs go to a new window ("-> new").
   plan=$(printf '%s\n' "$rows" | jq -sr '
-    [.[] | select(.registered and (.registry_stale | not) and (.place // .group) != null) | . + {k: (.place // .group)}] as $t
+    map(select((.window // "") | tostring | startswith("tmux:") | not))   # tmux panes have no window to move to
+    | [.[] | select(.registered and (.registry_stale | not) and (.place // .group) != null) | . + {k: (.place // .group)}] as $t
     | ($t | group_by(.k) | map({key: .[0].k, value: (group_by(.window) | map({w: .[0].window, n: length}) | sort_by(-.n) | .[0].w)}) | from_entries) as $win
     | [$t[] | select(.window != $win[.k]) | .tty] as $leaving
     | [.[] | select(.kind != "shell" and (.place // .group) != null) | select(.tty as $y | $leaving | index($y) | not)

@@ -232,6 +232,7 @@ be_open() { # be_open <tab command> [<window id>|new|current|tmux:<session name>
   local out p t w
   case "${2:-}" in
     tmux:*)
+      printf '%s' "${2#tmux:}" | grep -Eq '^[A-Za-z0-9_-]+$' || return 1   # a name from open --tmux only, never a pane's window id
       command -v tmux >/dev/null 2>&1 || return 1
       out=$(tmux new-session -d -s "${2#tmux:}" -x 200 -y 50 -P -F '#{pane_id} #{pane_tty} #{session_id}' "$1" 2>/dev/null) || return 1
       read -r p t w <<EOF

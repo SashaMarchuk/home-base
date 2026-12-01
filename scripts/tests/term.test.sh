@@ -854,6 +854,10 @@ TTY1=$TTY; new_tab --issue 12 --tmux
 check "r18 open --tmux: a name in use gets a suffix" [ "$(jq -r '.[1].window' "$REG")" = "tmux:home-12-2" ]
 reset; new_tab --tmux
 check "r18 open --tmux without an issue" [ "$(jq -r '.[0].window' "$REG")" = "tmux:home-worker" ]
+reset term.groups=g1 "term.group.g1.cwd=$WORK"; new_tab --issue 12 --tmux; new_tab --issue 13
+check "r18 groups: a plain open after a tmux one never lands in the tmux session" [ "$(jq -r '.[1].window' "$REG")" != "tmux:home-12" ] && [ "$(jq -r '.[1].window | startswith("tmux:")' "$REG")" = false ]
+check "r18 groups: the tmux session got no second pane" [ "$(grep -c . "$TERM_FAKE_DIR/tmux-sessions")" = 1 ]
+check "r18 groups: regroup plans no move for a tmux pane" not grep -q "tmux:" <(ts regroup --dry-run 2>/dev/null)
 reset; new_tab --issue 12 --tmux; issue 12 final
 check "r18 close a finished session in a tmux pane" ts close "$TTY"
 check "r18 tmux close typed /exit then exit" [ "$(sent | tr '\n' ' ')" = "/exit exit " ]

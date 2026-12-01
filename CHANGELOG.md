@@ -14,7 +14,7 @@ Take a release into your home with `scripts/base-update` (see "Take base updates
 
 ### Changed
 - `close` and `park` refuse the session that runs the call: an orchestrator never closes or parks itself (HOME-497).
-- `bash-guard`: the text of a heredoc fed to a text-only command (cat, tee, gh, git, home-log, pbcopy, wc, jq, grep, head, tail, sort) is no longer read as commands when its delimiter is quoted, so a brief or issue body that mentions a kill is not blocked. With a bare delimiter only its lines with `$(` or a backquote are read; a heredoc fed to a shell or an interpreter, or piped on, is read as before (HOME-500).
+- `bash-guard`: the text of a heredoc fed to a text-only command (cat, tee, gh, git, home-log, pbcopy, wc, jq, grep, head, tail, sort) is no longer read as commands when its delimiter is quoted, so a brief or issue body that mentions a kill is not blocked. A bare delimiter, a heredoc fed to a shell or an interpreter or inside a `$(…)` that runs, a pipe on its line, or a delimiter the guard cannot parse: the whole command is read as before (HOME-500).
 - The orchestrate skill: close and park only through `term.sh`, never with a raw kill or `tmux kill-session`; start a worker that runs while the owner is away with `term.sh open --tmux`.
 
 ### Do by hand (optional)
