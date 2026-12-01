@@ -321,28 +321,137 @@ fi
 # ---------------------------------------------------------------- voice transcript
 if sel voice; then
   VC="$SRC/scripts/voice-collect"; FX="$SRC/scripts/tests/fixtures/voice-rollout.jsonl"
-  out=$("$VC" "$FX" --since 2026-01-05T10:00:00Z); rc=$?
+  FD="$SRC/scripts/tests/fixtures"
+  out=$("$VC" "$FX" --since 2026-01-05T10:00:00Z 2>"$T/vc.err"); rc=$?
   exp='# Voice transcript
 
 Source: voice-rollout.jsonl
 Time (UTC): 2026-01-05 10:00:10 to 10:00:45
-Turns: 6 (AI backchannels dropped: 2)
+Owner lines: voice frames 0, voice segments 4, typed 0, opening prompt 0
+Interviewer lines: voice frames 0, voice segments 6 (backchannels dropped: 2)
+Delegation check: 0 texts handed to the text agent, 0 found in the voice lines, 0 not found
+Turns: 6
 
-**[10:00:10] AI:** First question: which shelf gets the new labels?
+**[10:00:10] AI** #4: First question: which shelf gets the new labels?
 
-**[10:00:15] Me:** The top shelf, the one with the jars.
+**[10:00:15] Me** #5: The top shelf, the one with the jars.
 
-**[10:00:25] Me:** And the lable maker stays in the drawer.
+**[10:00:25] Me** #7: And the lable maker stays in the drawer.
 
-**[10:00:30] AI:** Noted, I will write that down. Second question: who keeps the key?
+**[10:00:30] AI** #8-10: Noted, I will write that down. Second question: who keeps the key?
 
-**[10:00:40] Me:** Yes.
+**[10:00:40] Me** #11: Yes.
 
-**[10:00:45] Me:** The neighbour keeps it.'
-  [ "$rc" = 0 ] && [ "$out" = "$exp" ] && ok || bad "voice-collect transcript (rc $rc):
+**[10:00:45] Me** #13: The neighbour keeps it.'
+  [ "$rc" = 0 ] && [ "$out" = "$exp" ] && ok || bad "voice-collect transcript of segments (rc $rc):
 $out"
-  "$VC" "$FX" | grep -qx '\*\*\[09:59:50\] Me:\*\* A warm-up line before the interview.' && ok || bad "without --since every segment is kept"
-  "$VC" "$FX" | grep -q 'Not part of the voice transcript' && bad "only transcript segments may be read" || ok
+  grep -q '^voice-collect: Owner lines: voice frames 0, voice segments 4, typed 0' "$T/vc.err" && ok || bad "the counts per source go to standard error too"
+  "$VC" "$FX" 2>/dev/null | grep -qx '\*\*\[09:59:50\] Me\*\* #1: A warm-up line before the interview.' && ok || bad "without --since every segment is kept"
+  "$VC" "$FX" 2>/dev/null | grep -q 'Not part of the voice transcript' && bad "an assistant text message is not a voice line" || ok
+  # The frame format: frames, an opening prompt, delegations (exact, cut with "…", HTML-escaped), a tail flush, a typed turn.
+  out=$("$VC" "$FD/voice-frames.jsonl" 2>/dev/null); rc=$?
+  exp='# Voice transcript
+
+Source: voice-frames.jsonl
+Time (UTC): 2026-02-03 10:00:03 to 10:05:00
+Owner lines: voice frames 4, voice segments 0, typed 1, opening prompt 1
+Interviewer lines: voice frames 3, voice segments 0 (backchannels dropped: 1)
+Delegation check: 8 texts handed to the text agent, 8 found in the voice lines, 0 not found
+Turns: 6
+
+**[10:00:03] Me (opening prompt)** #3: # Interview: the shed, 03.02 (2 items) … (66 characters; not repeated here)
+
+**[10:00:10] AI** #4: First item: which door gets the new lock?
+
+**[10:00:15] Me** #5-6: The back door, the one near the garden. And the old lock goes to the shed.
+
+**[10:00:25] AI** #9: Noted. Second item: who keeps the spare key for the shed and the garage?
+
+**[10:00:30] Me** #10-13: My sister keeps it, she lives next door and she is home most days, so she can open it for the plumber when he comes on Monday morning. Tools & paint stay in the garage.
+
+**[10:05:00] Me (typed)** #17: One more thing I typed: the lock code is the old one.'
+  [ "$rc" = 0 ] && [ "$out" = "$exp" ] && ok || bad "voice-collect transcript of frames (rc $rc):
+$out"
+  "$VC" "$FD/voice-frames.jsonl" 2>/dev/null | grep -q "AGENTS.md" && bad "a response_item user message (instructions) is not the owner's text" || ok
+  # A mixed file: segments, frames and a typed turn in ordinal order.
+  out=$("$VC" "$FD/voice-mixed.jsonl" 2>/dev/null); rc=$?
+  [ "$rc" = 0 ] && printf '%s\n' "$out" | grep -q '^Owner lines: voice frames 1, voice segments 1, typed 1, opening prompt 0$' &&
+    [ "$(printf '%s\n' "$out" | grep -o '^\*\*\[[^]]*\] [A-Za-z() ]*\*\* #[0-9]*' | tr '\n' '|')" = '**[10:00:01] AI** #1|**[10:00:02] Me** #2|**[10:00:03] AI** #3|**[10:00:04] Me** #4|**[10:00:05] Me (typed)** #5|' ] &&
+    ok || bad "a mixed file keeps every source in ordinal order (rc $rc):
+$out"
+  # Must fail loudly: an unknown channel, an unknown item type, an unknown role, a broken line, owner text only in a delegation.
+  out=$("$VC" "$FD/voice-unknown.jsonl" 2>"$T/vc.err"); rc=$?
+  [ "$rc" = 5 ] && grep -q 'CHECK BY HAND: 2 owner texts not in the voice lines, 4 lines not read' "$T/vc.err" &&
+    printf '%s\n' "$out" | grep -qx -- "- #2: unknown frame channel 'voice_summary'" &&
+    printf '%s\n' "$out" | grep -qx -- "- #3: unknown realtime item type 'speech_chunk'" &&
+    printf '%s\n' "$out" | grep -qx -- "- #4: voice frame with role 'narrator' and str text" &&
+    printf '%s\n' "$out" | grep -qx -- "- line 5: not JSON, not read" &&
+    printf '%s\n' "$out" | grep -qx -- '- \[10:00:07\] #7 (input): The fence must be ready before the party on Saturday.' &&
+    printf '%s\n' "$out" | grep -qx '\*\*\[10:00:02\] Me\*\* #2-6: Blue. That is all.' &&
+    ok || bad "unknown shapes must fail loudly and still print what was read (rc $rc):
+$out"
+  expect "voice-collect writes the transcript and exits 5 on an unknown shape" 5 "$VC" "$FD/voice-unknown.jsonl" --out "$T/novcs-unknown.md"
+  grep -q '^## Lines this script could not read' "$T/novcs-unknown.md" && ok || bad "--out must hold the list of unread lines"
+  # A frame that lost a word the delegation holds is not placed; an unfinished last line is not a problem.
+  printf '%s\n' '{"ordinal":1,"type":"realtime_item","payload":{"type":"frame","channels":{"voice_transcript":{"role":"user","text":" The old goes to the shed and stays there all winter."}}}}' \
+    '{"ordinal":2,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"<realtime_delegation>\n  <input>The old lock goes to the shed.</input>\n  <transcript_delta></transcript_delta>\n</realtime_delegation>"}]}}}' \
+    > "$T/lost.jsonl"; printf '%s' '{"ordinal":3,"type":"realtime_item","payload":{"type":"fra' >> "$T/lost.jsonl"
+  out=$("$VC" "$T/lost.jsonl" 2>/dev/null); rc=$?
+  [ "$rc" = 5 ] && printf '%s\n' "$out" | grep -qx -- '- \[--:--:--\] #2 (input): The old lock goes to the shed.' &&
+    ! printf '%s\n' "$out" | grep -q 'not JSON' && ok || bad "a word lost from the frames must be reported (rc $rc):
+$out"
+  # A broken last line that ends with its newline is a finished record: reported. A handed text that is only a cut word is placed.
+  printf '%s\n' '{"ordinal":1,"type":"realtime_item","payload":{"type":"frame","channels":{"voice_transcript":{"role":"user","text":" Call the plumber."}}}}' \
+    '{"ordinal":2,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"<realtime_delegation>\n  <input>plumb…</input>\n  <transcript_delta></transcript_delta>\n</realtime_delegation>"}]}}}' \
+    '{"broken": json}' > "$T/tail.jsonl"
+  out=$("$VC" "$T/tail.jsonl" 2>/dev/null); rc=$?
+  [ "$rc" = 5 ] && printf '%s\n' "$out" | grep -qx -- '- line 3: not JSON, not read' &&
+    printf '%s\n' "$out" | grep -q '^Delegation check: 1 texts handed to the text agent, 1 found' && ok || bad "a finished broken last line must be reported and a cut word placed (rc $rc):
+$out"
+  sed 's/<input>plumb…</<input>pl</' "$T/tail.jsonl" | sed '$d' > "$T/short.jsonl"
+  out=$("$VC" "$T/short.jsonl" 2>/dev/null); rc=$?
+  [ "$rc" = 5 ] && printf '%s\n' "$out" | grep -qx -- '- \[--:--:--\] #2 (input): pl' && ok || bad "a piece shorter than three letters alone is never placed (rc $rc):
+$out"
+  # A word split across segments, written with a space in the delta, is one word.
+  printf '%s\n' '{"ordinal":1,"type":"realtime_item","payload":{"type":"transcript_segment","role":"user","text":" Call the plum"}}' \
+    '{"ordinal":2,"type":"realtime_item","payload":{"type":"transcript_segment","role":"user","text":"ber today."}}' \
+    '{"ordinal":3,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"<realtime_delegation>\n  <input>Call the plum ber today.</input>\n  <transcript_delta>user: Call the plum ber today.</transcript_delta>\n</realtime_delegation>"}]}}}' > "$T/split.jsonl"
+  out=$("$VC" "$T/split.jsonl" 2>/dev/null); rc=$?
+  [ "$rc" = 0 ] && printf '%s\n' "$out" | grep -qx '\*\*\[--:--:--\] Me\*\* #1-2: Call the plumber today.' && ok || bad "a word split across segments must be placed (rc $rc):
+$out"
+  # A zstd-compressed rollout reads like the plain one; a file that is neither fails with a clear message.
+  if python3 -c 'import compression.zstd' 2>/dev/null || command -v zstd >/dev/null 2>&1; then
+    python3 - "$FD/voice-frames.jsonl" "$T/frames.jsonl.zst" <<'PYZ' 2>/dev/null || zstd -q -f "$FD/voice-frames.jsonl" -o "$T/frames.jsonl.zst"
+import sys
+from compression import zstd
+open(sys.argv[2], "wb").write(zstd.compress(open(sys.argv[1], "rb").read()))
+PYZ
+    a=$("$VC" "$FD/voice-frames.jsonl" 2>/dev/null | sed 1,4d); b=$("$VC" "$T/frames.jsonl.zst" 2>/dev/null | sed 1,4d); rc=$?
+    [ "$rc" = 0 ] && [ -n "$a" ] && [ "$a" = "$b" ] && ok || bad "a .zst rollout must give the same transcript (rc $rc)"
+    mkdir -p "$T/codexz/sessions/2026/01/08"; cp "$T/frames.jsonl.zst" "$T/codexz/sessions/2026/01/08/rollout-z.jsonl.zst"
+    CODEX_HOME="$T/codexz" "$VC" --latest 2>/dev/null | grep -q '^Source: rollout-z.jsonl.zst$' && ok || bad "--latest must find a .zst rollout"
+  else
+    echo "skip: no zstd (Python 3.14+ or the zstd command) for the .zst test"
+  fi
+  printf '\377\376 not text\n' > "$T/bin.jsonl"
+  expect "a file that is neither text nor zstd" 2 "$VC" "$T/bin.jsonl"
+  grep -q 'not UTF-8 text' "$T/out" && ok || bad "a binary file must be named as such"
+  # A short whole word the voice lacks is reported; a short cut piece next to the rest of the text is placed.
+  mk() { printf '%s\n' "{\"ordinal\":1,\"type\":\"realtime_item\",\"payload\":{\"type\":\"frame\",\"channels\":{\"voice_transcript\":{\"role\":\"user\",\"text\":\"$1\"}}}}" \
+    "{\"ordinal\":2,\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"UserMessage\",\"content\":[{\"type\":\"text\",\"text\":\"<realtime_delegation>\\n  <input>$2</input>\\n  <transcript_delta></transcript_delta>\\n</realtime_delegation>\"}]}}}"; }
+  mk " Paint the fence." "No, paint the fence." > "$T/neg.jsonl"
+  expect "a short whole word missing from the voice (a negation) is reported" 5 "$VC" "$T/neg.jsonl"
+  mk " Then we go to the next question." "en we go to the next question." > "$T/cut.jsonl"
+  expect "a short end piece of the word right before is placed" 0 "$VC" "$T/cut.jsonl"
+  mk " Paint the fence go" "Paint the fence. Go" > "$T/end.jsonl"
+  expect "a short whole word at the end that the voice has is placed" 0 "$VC" "$T/end.jsonl"
+  printf '%s\n' '{"ordinal":1,"type":"realtime_item","payload":{"type":"frame","channels":{"voice_transcript":{"role":"user","text":" Do not paint"}}}}' \
+    '{"ordinal":1000,"type":"realtime_item","payload":{"type":"frame","channels":{"voice_transcript":{"role":"assistant","text":" Next?"}}}}' \
+    '{"ordinal":1000,"type":"realtime_item","payload":{"type":"frame","channels":{"voice_transcript":{"role":"user","text":" the fence."}}}}' \
+    '{"ordinal":1001,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"<realtime_delegation>\n  <input>Do not paint the fence.</input>\n  <transcript_delta></transcript_delta>\n</realtime_delegation>"}]}}}' > "$T/far.jsonl"
+  expect "words far outside the handed text's window never place it" 5 "$VC" "$T/far.jsonl"
+  expect "an agent's own thread has no owner text" 4 "$VC" "$FD/voice-agent-thread.jsonl"
+  grep -q 'no voice line, no typed turn (the thread was opened by an agent)' "$T/out" && ok || bad "exit 4 must say what was missing"
   H="$T/vc"; mkhome "$H"
   expect "voice-collect refuses an --out tracked by git" 3 "$VC" "$FX" --out "$H/wiki/call.md"
   [ ! -e "$H/wiki/call.md" ] && ok || bad "a refused --out must write nothing"
@@ -354,19 +463,21 @@ $out"
     '{"ordinal":2,"type":"realtime_item","payload":{"type":"transcript_segment","role":"assistant","text":" Mm-hm."}}' \
     '{"ordinal":3,"type":"realtime_item","payload":{"type":"transcript_segment","role":"user","text":" Da."}}' > "$T/bc.jsonl"
   printf 'voice.backchannels=si, DA\n' > "$H/.local/config"
-  out=$(HOME_ROOT="$H" "$VC" "$T/bc.jsonl")
-  printf '%s\n' "$out" | grep -q '^Turns: 2 (AI backchannels dropped: 1)$' && printf '%s\n' "$out" | grep -qx '\*\*\[--:--:--\] AI:\*\* Mm-hm\.' &&
-    printf '%s\n' "$out" | grep -qx '\*\*\[--:--:--\] Me:\*\* Da\.' && ok || bad "voice.backchannels must replace the default list:
+  out=$(HOME_ROOT="$H" "$VC" "$T/bc.jsonl" 2>/dev/null)
+  printf '%s\n' "$out" | grep -q '^Interviewer lines: voice frames 0, voice segments 2 (backchannels dropped: 1)$' &&
+    printf '%s\n' "$out" | grep -qx '\*\*\[--:--:--\] AI\*\* #2: Mm-hm\.' && printf '%s\n' "$out" | grep -qx '\*\*\[--:--:--\] Me\*\* #3: Da\.' && ok || bad "voice.backchannels must replace the default list:
 $out"
   rm -f "$H/.local/config"
   mkdir -p "$T/novcs"; expect "voice-collect writes outside git" 0 "$VC" "$FX" --out "$T/novcs/call.md"
-  cmp -s "$T/novcs/call.md" "$H/.local/call.md" && grep -q '^Turns: 7 ' "$T/novcs/call.md" && ok || bad "--out must hold the transcript"
+  cmp -s "$T/novcs/call.md" "$H/.local/call.md" && grep -q '^Turns: 7$' "$T/novcs/call.md" && ok || bad "--out must hold the transcript"
   mkdir -p "$T/codex/sessions/2026/01/05" "$T/codex/sessions/2026/01/06"
   cp "$FX" "$T/codex/sessions/2026/01/05/rollout-a.jsonl"
   echo '{"type":"session_meta","payload":{}}' > "$T/codex/sessions/2026/01/06/rollout-b.jsonl"
   touch -t 202601050000 "$T/codex/sessions/2026/01/05/rollout-a.jsonl"
-  CODEX_HOME="$T/codex" "$VC" --latest | grep -q '^Source: rollout-a.jsonl$' && ok || bad "--latest must pick the newest rollout that holds a transcript"
+  CODEX_HOME="$T/codex" "$VC" --latest 2>/dev/null | grep -q '^Source: rollout-a.jsonl$' && ok || bad "--latest must pick the newest rollout that holds a transcript"
   expect "--latest with nothing after --since" 4 env CODEX_HOME="$T/codex" "$VC" --latest --since 2026-02-01T00:00:00Z
+  mkdir -p "$T/codex/sessions/2026/01/07"; cp "$SRC/scripts/tests/fixtures/voice-frames.jsonl" "$T/codex/sessions/2026/01/07/rollout-c.jsonl"
+  CODEX_HOME="$T/codex" "$VC" --latest 2>/dev/null | grep -q '^Source: rollout-c.jsonl$' && ok || bad "--latest must find a rollout with voice frames"
   expect "a file and --latest together" 2 "$VC" "$FX" --latest
   expect "a bad --since" 2 "$VC" "$FX" --since yesterday
 fi
@@ -406,34 +517,6 @@ if sel guards; then
   for c in 'git commit -m "kill the bug"' 'grep kill file' 'man kill' 'cat notes/kill.md' 'git checkout kill-switch' 'echo "please kill 4242 now"' 'mytool --note "kill it softly"' \
            'scripts/home-log finish 3 --text "a kill of 12 processes"' 'while kill -0 4242; do sleep 1; done' 'skill 4242' './kill.sh 4242' 'python3 -c "os.kill(4242, 9)"'; do
     expect "bash-guard must allow: $c" 0 sh -c 'jq -n --arg c "$1" "{tool_input:{command:\$c}}" | "$2"' _ "$c" "$BG"
-  done
-  # heredoc text fed to a text-only command is no command (a brief, an issue body); fed to a shell, piped on or with $( it is read
-  for c in $'cat > brief.md <<\'EOF\'\nThe worker must not kill the session.\nkill 12345 only after the check\nEOF' \
-           $'cat > b.md <<"EOF"\nkill the old tab later\nNever run kill -9 on a PID.\nEOF' \
-           $'gh issue create --title t --body-file - <<"EOF"\npkill and killall are blocked\nEOF' \
-           $'cat <<-\'EOF\'\n\tkill 12 later\n\tEOF' $'git commit -F - <<\\EOF\nkill 0 is refused\nEOF' "cat <<< 'kill 12'" \
-           $'gh pr create --title t --body "$(cat <<\'EOF\'\nNever kill 12 by hand.\nEOF\n)"' $'BODY=$(cat <<\'EOF\'\nkill 0 is refused\nEOF\n)' $'cat >&2 <<\'EOF\'\nkill 12 later\nEOF' $'/bin/cat > a.md <<\'EOF\'\nkill 5 later\nEOF' $'scripts/home-log finish 1 --text-file - <<\'EOF\'\nkill 6 later\nEOF' \
-           $'cat > a.md <<\'EOF\'\nkill 1 later\nEOF\ncat > b.md <<\'EOF\'\nkill 2 later\nEOF' $'gh pr create --body "$(cat <<\'EOF\'\nkill 3 later\nEOF\n)"\ngh issue comment 1 --body-file - <<\'EOF\'\nkill 4 later\nEOF'; do
-    expect "bash-guard must allow heredoc text: $c" 0 sh -c 'jq -n --arg c "$1" "{tool_input:{command:\$c}}" | "$2"' _ "$c" "$BG"
-  done
-  for c in $'bash <<\'EOF\'\nkill -9 -1\nEOF' $'sh <<EOF\nkill 0\nEOF' $'cat <<EOF\n$(kill -9 -1)\nEOF' $'cat <<\'EOF\'\ntext\nEOF\nkill -9 -1' \
-           $'cat <<\'EOF\' | bash\nkill -9 -1\nEOF' $'tee >(sh) <<\'EOF\'\nkill 0\nEOF' $'python3 - <<\'PY\'\npkill x\nPY' $'cat <<-\'EOF\'\n\ttext\n\tEOF\nkill -9 -1' \
-           $'x=$(cat <<\'EOF\'\na\nEOF\n); kill -9 -1' $'cat <<\'A\' <<\'B\'\ntext kill 1\nA\ntext\nB\nkill 0' \
-           $'cat <<\'EOF-1\'\ntext\nEOF-1\nkill -9 -1' $'cat <<E"O"F\ntext\nEOF\nkill -9 -1' $'cat <<\'EOF\'\nkill 0' \
-           $'sh -c "$(cat <<\'EOF\'\nkill -9 -1\nEOF\n)"' $'eval "$(cat <<\'EOF\'\nkill 0\nEOF\n)"' $'$(cat <<\'EOF\'\nkill -9 -1\nEOF\n)' \
-           $'bash -c "`cat <<\'EOF\'\nkill 0\nEOF\n`"' $'cat <<EOF\n$(\nkill -9 -1\n)\nEOF' $'cat > b.md <<EOF\nkill the old tab later\nEOF' \
-           $'cat <<\'END-TEXT\'\nhello\nEND-TEXT\nkill -9 -1' $'cat "$(sh -c "$(cat <<\'EOF\'\nkill -9 -1\nEOF\n)")"' \
-           $'gh issue create --body "$(bash -c "$(cat <<\'EOF\'\nkill 0\nEOF\n)")"' $'x=$(eval "$(cat <<\'EOF\'\nkill 0\nEOF\n)")' \
-           $'cat <<\'EOF\' \\\n| sh\nkill -9 -1\nEOF' $'exec 3> >(sh)\ncat <<\'EOF\' >&3\nkill 0\nEOF' $'coproc sh\ncat <<\'EOF\' >&"${COPROC[1]}"\nkill 0\nEOF' \
-           $'cat <<\'EOF\' >&3\nkill 0\nEOF' $'eval "$(\ncat <<\'EOF\'\nkill -9 -1\nEOF\n)"' $'sh -c "\n$(cat <<\'EOF\'\nkill 0\nEOF\n)"' \
-           $'echo start\ncat <<\'EOF\'\nkill 0\nEOF' $'git -c alias.run=\'!sh\' run <<\'EOF\'\nkill -9 -1\nEOF' $'git run <<\'EOF\'\nkill 0\nEOF' \
-           $'gh myalias <<\'EOF\'\nkill 0\nEOF' $'gh extension exec x <<\'EOF\'\nkill 0\nEOF' \
-           $'cat > x.sh <<\'EOF\'\nkill -9 -1\nEOF\nbash x.sh' $'cat > x.sh <<\'EOF\'; bash x.sh\nkill -9 -1\nEOF' $'cat > x.sh <<\'EOF\' && sh x.sh\nkill 0\nEOF' \
-           $'cat > x.sh <<\'EOF\'\nkill 0\nEOF\ncat > y.md <<\'EOF\'\ntext\nEOF\nsh x.sh' $'cat > x.sh <<\'EOF\'\nkill 0\nEOF\nsh x.sh; cat > y <<\'EOF\'\nt\nEOF' \
-           $'gh pr create --body "$(cat <<\'EOF\'\nkill 0\nEOF\n)"; sh -c "$(cat x)"' $'/tmp/cat <<\'EOF\'\nkill -9 -1\nEOF' $'./cat <<\'EOF\'\nkill 0\nEOF' \
-           $'PATH=/tmp cat <<\'EOF\'\nkill 0\nEOF' $'x/scripts/home-log finish 1 --text-file - <<\'EOF\'\nkill 0\nEOF' $'home-log finish 1 --text-file - <<\'EOF\'\nkill 0\nEOF' \
-           $'cat <<\'EOF\' >"$(sh)"\nkill -9 -1\nEOF' $'cat <<\'EOF\' >`sh`\nkill 0\nEOF' $'cat <<\'A\' > "$(bash)" <<\'B\'\nkill 0\nA\nx\nB'; do
-    expect "bash-guard must block past heredoc text: $c" 2 sh -c 'jq -n --arg c "$1" "{tool_input:{command:\$c}}" | "$2"' _ "$c" "$BG"
   done
   for c in 'echo kill -1' 'kill -l' 'git push origin main' 'git push --force origin feature-x' 'gh issue list' 'echo kill me' 'git push origin base-fix' 'echo a 2>&1 &'; do
     expect "bash-guard must allow: $c" 0 sh -c 'jq -n --arg c "$1" "{tool_input:{command:\$c}}" | "$2"' _ "$c" "$BG"
@@ -585,6 +668,19 @@ EOS
   jq -n --arg c "$(printf "apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: wiki/h.md\n+plain notes\n*** End Patch\nEOF")" --arg d "$H" '{tool_name:"exec_command",cwd:$d,tool_input:{cmd:$c}}' > "$T/p8.json"
   expect "Codex hook blocks a shell heredoc apply_patch with a card" 2 hook "$T/p7.json"
   expect "Codex hook allows a clean shell heredoc apply_patch" 0 hook "$T/p8.json"
+  # Without jq every guard refuses (exit 2) instead of letting the call through; input jq cannot read is refused too.
+  NJ="$T/nojq"; mkdir -p "$NJ"
+  for t in bash sh env dirname cat awk grep sed perl git tr head ps; do x=$(command -v "$t") && ln -sf "$x" "$NJ/$t"; done
+  [ ! -e "$NJ/jq" ] && ! PATH="$NJ" "$NJ/sh" -c "command -v jq" >/dev/null 2>&1 && ok || bad "the no-jq PATH must hide jq"
+  expect "bash-guard without jq blocks a clean command" 2 sh -c 'PATH="$1" "$2" < "$3"' _ "$NJ" "$BG" "$T/p3.json"
+  PATH="$NJ" "$BG" < "$T/p3.json" 2>&1 | grep -q 'jq is not installed' && ok || bad "bash-guard without jq must name jq"
+  expect "sensitive-guard without jq blocks" 2 sh -c 'PATH="$1" "$2" < "$3"' _ "$NJ" "$SG" "$T/p6.json"
+  expect "Codex hook without jq blocks another tool" 2 sh -c 'PATH="$1" "$2" < "$3"' _ "$NJ" "$H/scripts/hooks/codex-pre-tool" "$T/p4.json"
+  printf 'not json' > "$T/bad.json"
+  expect "bash-guard blocks input that is not JSON" 2 sh -c '"$1" < "$2"' _ "$BG" "$T/bad.json"
+  expect "sensitive-guard blocks input that is not JSON" 2 sh -c '"$1" < "$2"' _ "$SG" "$T/bad.json"
+  expect "Codex hook blocks input that is not JSON" 2 sh -c '"$1" < "$2"' _ "$H/scripts/hooks/codex-pre-tool" "$T/bad.json"
+  expect "bash-guard still allows a payload with no command" 0 sh -c 'echo "{}" | "$1"' _ "$BG"
   for ev in SessionStart SessionEnd; do
     c=$(jq -r --arg e "$ev" '.hooks[$e][0].hooks[0].command' "$HJ")
     f=$(cd "$H/wiki/sub" && sh -c "printf '%s\n' $c" | head -1)

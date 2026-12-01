@@ -6,7 +6,7 @@
 
 ## 2. Prompt-free close
 - [x] 2.1 `templates/settings.json`: allow `close` and `park`, keep `--adopt` asked (HOME-499); checked with a real Claude Code run in default permission mode
-- [x] 2.2 `bash-guard`: heredoc text fed to a text-only command is no command (HOME-500); `run.sh` cases
+- [x] 2.2 Briefs: the orchestrate skill says to write them with the file tool; `bash-guard` stays as it is
 
 ## 3. Docs and release
 - [x] 3.1 Orchestrate skill, term.sh header, CHANGELOG, VERSION
