@@ -13,8 +13,8 @@
 # is refused on every surface (never asked: the agent restates it, or passes text through a file). Text is let through: after
 # echo, printf, grep, egrep, fgrep, rg, git, gh, cat, man, which, type, ls, cd and home-log,
 # and where a plain word follows kill and no bare number or variable comes after it.
-# Heredoc text is not a command: the body of a heredoc fed to a text-only command (cat, tee, gh, git,
-# home-log, pbcopy, wc, jq, grep, head, tail, sort) is skipped when its delimiter is quoted (<<'EOF', <<"EOF",
+# Heredoc text is not a command: the body of a heredoc fed to a text-only command (cat, tee, home-log, pbcopy,
+# wc, jq, grep, head, tail, sort, git commit|tag, gh issue|pr|api|release|gist|label; no alias) is skipped when its delimiter is quoted (<<'EOF', <<"EOF",
 # <<\EOF), so nothing in it expands. A bare delimiter (the shell expands $( ) in the body), a heredoc fed to
 # anything else (a shell, an interpreter, xargs), a pipe or a redirection to another descriptor on its line, a line
 # that goes on with a backslash, a process substitution or coproc anywhere, a delimiter the guard cannot read, or
@@ -41,10 +41,11 @@ SCAN=$(printf '%s\n' "$CMD" | awk 'BEGIN { clean = 1 }
     w = seg; sub(/^[[:space:]]+/, "", w)
     while (w ~ /^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+/) sub(/^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+/, "", w)
     if (w ~ /^[A-Za-z_][A-Za-z0-9_]*=/) return "="   # only an assignment: x=$(cat <<EOF ...) keeps text
-    sub(/[[:space:]].*$/, "", w); sub(/^.*\//, "", w)
+    split(w, ws, /[[:space:]]+/); w = ws[1]; sub(/^.*\//, "", w)
+    if (w == "git" || w == "gh") w = w " " ws[2]   # an alias of either may run a shell: only known subcommands count
     return w
   }
-  function istext(w) { return w ~ /^(cat|tee|gh|git|home-log|pbcopy|wc|jq|grep|head|tail|sort|=)$/ }
+  function istext(w) { return w ~ /^(cat|tee|home-log|pbcopy|wc|jq|grep|head|tail|sort|=|git (commit|tag)|gh (issue|pr|api|release|gist|label))$/ }
   function sink(pre,   np, p, i, m, a) {   # the command fed by "<<" is text-only, and so is every command around each $( or ` it sits in
     gsub(/[0-9]*[<>]&[0-9-]*/, " ", pre)   # a redirection such as >&2 is no command separator
     np = split(pre, p, /\$\(|`/)

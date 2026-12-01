@@ -426,7 +426,8 @@ if sel guards; then
            $'gh issue create --body "$(bash -c "$(cat <<\'EOF\'\nkill 0\nEOF\n)")"' $'x=$(eval "$(cat <<\'EOF\'\nkill 0\nEOF\n)")' \
            $'cat <<\'EOF\' \\\n| sh\nkill -9 -1\nEOF' $'exec 3> >(sh)\ncat <<\'EOF\' >&3\nkill 0\nEOF' $'coproc sh\ncat <<\'EOF\' >&"${COPROC[1]}"\nkill 0\nEOF' \
            $'cat <<\'EOF\' >&3\nkill 0\nEOF' $'eval "$(\ncat <<\'EOF\'\nkill -9 -1\nEOF\n)"' $'sh -c "\n$(cat <<\'EOF\'\nkill 0\nEOF\n)"' \
-           $'echo start\ncat <<\'EOF\'\nkill 0\nEOF'; do
+           $'echo start\ncat <<\'EOF\'\nkill 0\nEOF' $'git -c alias.run=\'!sh\' run <<\'EOF\'\nkill -9 -1\nEOF' $'git run <<\'EOF\'\nkill 0\nEOF' \
+           $'gh myalias <<\'EOF\'\nkill 0\nEOF' $'gh extension exec x <<\'EOF\'\nkill 0\nEOF'; do
     expect "bash-guard must block past heredoc text: $c" 2 sh -c 'jq -n --arg c "$1" "{tool_input:{command:\$c}}" | "$2"' _ "$c" "$BG"
   done
   for c in 'echo kill -1' 'kill -l' 'git push origin main' 'git push --force origin feature-x' 'gh issue list' 'echo kill me' 'git push origin base-fix' 'echo a 2>&1 &'; do
