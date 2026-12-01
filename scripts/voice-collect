@@ -288,12 +288,12 @@ def placed(h, voice, index, at):
         for j0 in range(max(0, s0 - GAP), min(len(voice), s0 + 1)):
             if j0 not in tried:
                 tried.add(j0)
-                if align(w, voice, j0):
+                if near(j0) and align(w, voice, j0, near):
                     return True
     return False
 
 
-def align(w, voice, j):
+def align(w, voice, j, near):
     """w matches voice with its first word at position j, then each word in order; the
     voice may hold up to GAP extra words before each later word, a word split by a space in the handed text (at
     a segment boundary) may be one voice word, and the edge words may be pieces."""
@@ -302,6 +302,9 @@ def align(w, voice, j):
         limit = min(len(voice), j + 1 if glued or i == 0 else j + GAP + 1)
         used, short = 0, False
         while j < limit:
+            if not near(j):  # every matched word lies in the text's ordinal window
+                j += 1
+                continue
             v = voice[j]
             for k in (1, 2, 3):
                 if i + k > len(w):

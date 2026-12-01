@@ -445,6 +445,11 @@ PYZ
   expect "a short end piece of the word right before is placed" 0 "$VC" "$T/cut.jsonl"
   mk " Paint the fence go" "Paint the fence. Go" > "$T/end.jsonl"
   expect "a short whole word at the end that the voice has is placed" 0 "$VC" "$T/end.jsonl"
+  printf '%s\n' '{"ordinal":1,"type":"realtime_item","payload":{"type":"frame","channels":{"voice_transcript":{"role":"user","text":" Do not paint"}}}}' \
+    '{"ordinal":1000,"type":"realtime_item","payload":{"type":"frame","channels":{"voice_transcript":{"role":"assistant","text":" Next?"}}}}' \
+    '{"ordinal":1000,"type":"realtime_item","payload":{"type":"frame","channels":{"voice_transcript":{"role":"user","text":" the fence."}}}}' \
+    '{"ordinal":1001,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"<realtime_delegation>\n  <input>Do not paint the fence.</input>\n  <transcript_delta></transcript_delta>\n</realtime_delegation>"}]}}}' > "$T/far.jsonl"
+  expect "words far outside the handed text's window never place it" 5 "$VC" "$T/far.jsonl"
   expect "an agent's own thread has no owner text" 4 "$VC" "$FD/voice-agent-thread.jsonl"
   grep -q 'no voice line, no typed turn (the thread was opened by an agent)' "$T/out" && ok || bad "exit 4 must say what was missing"
   H="$T/vc"; mkhome "$H"
