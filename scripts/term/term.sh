@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # term.sh: open, read, type into and close terminal tabs (iTerm2) for this home.
 #
-#   term.sh open <dir> [--issue N] [--role worker|orchestrator] [--group G] [--name TEXT] [--brief TEXT | --brief-file F]
+#   term.sh open <dir> [--issue N] [--role worker|orchestrator] [--group G] [--name TEXT] [--tmux] [--brief TEXT | --brief-file F]
 #                                    (placed in its group's window when term.groups is set or --group is given, in
 #                                    the window term.role.<role>.window names when that is set; started with
-#                                    --name: TEXT, else the default name, see "Session names" in sessions.sh)
+#                                    --name: TEXT, else the default name, see "Session names" in sessions.sh;
+#                                    --tmux: in a new detached tmux session "<home folder>-<issue>", no window)
 #                                    -> prints "<session_id> <tty> <pid>"
 #   term.sh screen <target> [--lines N]
 #   term.sh state  <target>          -> gone | dialog | busy | bg | draft | idle | shell
@@ -45,6 +46,9 @@
 # one is listed only. Its screen is read with the same readers, built for Claude Code's screen: no
 # input box found means refused, nothing typed. open, freeze and thaw launch or reopen Claude Code
 # tabs only: in a Codex session (CODEX_THREAD_ID set) or with launch.command=codex they exit 3.
+#
+# A tmux pane is a tab too (tab id "tmux:<pane id>", window "tmux:<session id>"): every verb reaches it by its tty,
+# and every tmux call names the pane by its id after checking that the pane still sits on that tty.
 #
 # <target> is a tty (ttys003 or /dev/ttys003) or a session id from .local/registry.json.
 # A tab title is never accepted: titles drift.
@@ -100,6 +104,9 @@
 #    it refuses when no dialog or no free-text row is open and never picks a listed option
 # 17 send --cancel-dialog presses Esc once on a dialog open on that tab (when the owner says to
 #    dismiss it) and checks that the dialog closed
+# 18 close and park refuse the session that runs the call; after the session's process is gone they TERM its own
+#    helpers that still run (processes below it matching term.helpers_re, and their children), each by exact PID
+#    and only while its command line is the one listed before the exit
 #
 # Config (.local/config overrides home.config):
 #   terminal_helpers=on            required for every verb
@@ -108,6 +115,8 @@
 #   term.login_dialog_re           extended regex (case-insensitive) a dialog must match to be
 #                                  answered by send --after (default: log in, sign in, session expired...)
 #   labels.needs_owner             label of an issue waiting on the owner (default needs-owner)
+#   term.helpers_re                extended regex (case-insensitive) of a session's helpers stopped after close
+#                                  and park (default playwright|mcp|modelcontextprotocol; empty: none)
 # Launch keys, read from .local/config only (never home.config):
 #   launch.command=claude          the command that starts a session (one word)
 #   launch.profile_flag=           flag put before the profile value; empty = no profile is passed
@@ -119,7 +128,7 @@
 #   TERM_SH_SETTLE, TERM_SH_OPEN_WAIT, TERM_SH_EXIT_WAIT, TERM_SH_LOCK_TIMEOUT, TERM_SH_HOME_LOG.
 # Exit: 0 ok, 2 usage, 3 refused by a rule, 4 tab or session not found, 5 timed out.
 #
-# bash 3.2 compatible. Needs jq, gh and perl; the real backend needs osascript, ps, lsof, memory_pressure.
+# bash 3.2 compatible. Needs jq, gh and perl; the real backend needs osascript, ps, lsof, memory_pressure (tmux for panes).
 
 set -u
 TERM_SH_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -177,20 +186,61 @@ OSA
 
 iterm_running() { [ "$(osascript -e 'application "iTerm2" is running' 2>/dev/null)" = "true" ]; }
 
+# A tmux pane is a tab too: its tab id is "tmux:<pane id>" (as %12) and its window "tmux:<session id>" (as $3).
+# Every tmux call names the pane by its id and first checks that the pane still sits on the recorded tty.
+tmux_pane() { case "$1" in tmux:%[0-9]*) printf '%s\n' "${1#tmux:}" ;; *) return 1 ;; esac; }
+tmux_on() { # tmux_on <tty> <pane id>: the pane exists and runs on that tty
+  [ "$(tmux display-message -p -t "$2" '#{pane_tty}' 2>/dev/null)" = "/dev/$1" ]
+}
+tmux_tabs() { # -> "tmux:<pane id> <tty> tmux:<session id>" per pane of the tmux server; nothing when no server runs
+  command -v tmux >/dev/null 2>&1 || return 0
+  tmux list-panes -a -F 'tmux:#{pane_id} #{pane_tty} tmux:#{session_id}' 2>/dev/null | sed 's# /dev/# #'
+  return 0
+}
+tmux_key() { case "$1" in cr) echo Enter ;; esc) echo Escape ;; bs) echo BSpace ;; *) return 1 ;; esac; }
+
 be_screen() { # be_screen <tty> <tab> -> screen text; rc 4 when the tab is gone
-  local out
+  local out p
+  if p=$(tmux_pane "$2"); then
+    tmux_on "$1" "$p" || return 4
+    tmux capture-pane -p -t "$p" 2>/dev/null || return 4
+    return 0
+  fi
   out=$(osa_session screen "$1" "$2") || return 4
   [ "$out" = "TERM-SH-NOTFOUND" ] && return 4
   printf '%s\n' "$out"
 }
-be_type() { [ "$(osa_session type "$1" "$2" "$3")" = "TERM-SH-OK" ] || return 4; }
-be_key() { [ "$(osa_session "$3" "$1" "$2")" = "TERM-SH-OK" ] || return 4; }   # be_key <tty> <tab> cr|esc|bs
+be_type() { # be_type <tty> <tab> <text>
+  local p
+  if p=$(tmux_pane "$2"); then tmux_on "$1" "$p" && tmux send-keys -t "$p" -l -- "$3" 2>/dev/null || return 4; return 0; fi
+  [ "$(osa_session type "$1" "$2" "$3")" = "TERM-SH-OK" ] || return 4
+}
+be_key() { # be_key <tty> <tab> cr|esc|bs
+  local p k
+  if p=$(tmux_pane "$2"); then
+    k=$(tmux_key "$3") || return 4
+    tmux_on "$1" "$p" && tmux send-keys -t "$p" "$k" 2>/dev/null || return 4; return 0
+  fi
+  [ "$(osa_session "$3" "$1" "$2")" = "TERM-SH-OK" ] || return 4
+}
 
-be_open() { # be_open <tab command> [<window id>|new|current] -> "<tab id> <tty> <window id>"
+be_open() { # be_open <tab command> [<window id>|new|current|tmux:<session name>] -> "<tab id> <tty> <window id>"
   # The tab is created with its command (see launch_command): nothing is typed into it. In the same script
   # the tab that was shown in that window and the tab, session and window that were in front are selected
-  # again; the app is never activated.
-  local out
+  # again; the app is never activated. "tmux:<name>" starts a detached tmux session of that name instead
+  # (no window, no focus change); the name is free (see be_tmux_name).
+  local out p t w
+  case "${2:-}" in
+    tmux:*)
+      command -v tmux >/dev/null 2>&1 || return 1
+      out=$(tmux new-session -d -s "${2#tmux:}" -x 200 -y 50 -P -F '#{pane_id} #{pane_tty} #{session_id}' "$1" 2>/dev/null) || return 1
+      read -r p t w <<EOF
+$out
+EOF
+      [ -n "$p" ] && [ -n "$t" ] || return 1
+      printf 'tmux:%s %s tmux:%s\n' "$p" "${t#/dev/}" "$w"
+      return 0 ;;
+  esac
   out=$(osascript - "$1" "${2:-current}" <<'OSA'
 on run argv
   set launchCmd to item 1 of argv
@@ -267,10 +317,10 @@ OSA
   printf '%s\n' "${out/\/dev\//}"
 }
 
-be_tabs() { # -> "<tab id> <tty> <window id>" for every live session; rc 1 when the tabs cannot be read
+be_tabs() { # -> "<tab id> <tty> <window id>" for every live session (iTerm2 tabs, then tmux panes); rc 1 when the tabs cannot be read
   local run out
   run=$(osascript -e 'application "iTerm2" is running' 2>/dev/null) || return 1
-  [ "$run" = true ] || return 0
+  [ "$run" = true ] || { tmux_tabs; return 0; }
   out=$(osascript <<'OSA'
 set out to ""
 tell application "iTerm2"
@@ -286,14 +336,21 @@ return out
 OSA
 ) || return 1
   printf '%s\n' "$out" | sed 's#/dev/##'
+  tmux_tabs
+}
+
+tmux_titles() { # -> "tmux:<pane id> TAB <session name>": the name the owner attaches to (tmux attach -t <name>)
+  command -v tmux >/dev/null 2>&1 || return 0
+  tmux list-panes -a -F 'tmux:#{pane_id}	#{session_name}' 2>/dev/null
+  return 0
 }
 
 be_titles() { # -> "<tab id> TAB <title>" for every live session, the title as iTerm2 shows it; rc 1 when unreadable
   # (the separator is set outside the tell block: inside it, "tab" names iTerm2's tab class)
   local run
   run=$(osascript -e 'application "iTerm2" is running' 2>/dev/null) || return 1
-  [ "$run" = true ] || return 0
-  osascript <<'OSA'
+  [ "$run" = true ] || { tmux_titles; return 0; }
+  osascript <<'OSA' || return 1
 set out to ""
 set sep to ASCII character 9
 tell application "iTerm2"
@@ -307,6 +364,7 @@ tell application "iTerm2"
 end tell
 return out
 OSA
+  tmux_titles
 }
 
 be_front_window() { # -> id of the frontmost window
@@ -322,6 +380,12 @@ be_self_pid() { echo $$; }   # this script's own process: the start of the walk 
 be_pid_env() { ps eww -o command= -p "$1" 2>/dev/null; }   # -> the command line, then its environment (own processes)
 be_pid_cwd() { lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1; }
 be_kill() { kill -TERM "$1"; }
+be_ps_tree() { ps -axo pid=,ppid=,command= 2>/dev/null; }   # -> "<pid> <ppid> <command>"
+be_tmux_name() { # be_tmux_name <base> -> a tmux session name not in use: <base>, else <base>-2, <base>-3, ...
+  local n=1 c=$1
+  while tmux has-session -t "=$c" 2>/dev/null; do n=$((n + 1)); c="$1-$n"; done
+  printf '%s\n' "$c"
+}
 be_mem_free() { memory_pressure -Q 2>/dev/null | awk -F': *' '/free percentage/ { gsub(/%/, "", $2); print $2 }'; }
 be_sleep() { sleep "$1"; }
 be_uuid() { uuidgen | tr 'A-Z' 'a-z'; }
@@ -364,6 +428,36 @@ pid_kill() { # pid_kill <pid> <match>: TERM one exact PID, only when its command
     *"$2"*) be_kill "$1" ;;
     *) note "refusing to signal PID $1: its command line does not match '$2'"; return 3 ;;
   esac
+}
+
+session_helpers() { # session_helpers <session pid> -> "<pid> <command>" per helper of that session (rule 18)
+  # A helper is a process below the session whose command, or that of a process between it and the session,
+  # matches term.helpers_re (extended regex, case-insensitive; default: a Playwright browser or an MCP server).
+  local re
+  re=$(cfg term.helpers_re 'playwright|mcp|modelcontextprotocol')
+  [ -n "$re" ] && [ -n "$1" ] || return 0
+  be_ps_tree | awk -v root="$1" -v re="$re" '
+    { p = $1; pp[p] = $2; c = $0; sub(/^[[:space:]]*[0-9]+[[:space:]]+[0-9]+[[:space:]]+/, "", c); cmd[p] = c; ids[NR] = p }
+    END { re = tolower(re)
+      for (i = 1; i <= NR; i++) { p = ids[i]; m = 0; q = p; d = 0
+        while (q != "" && q != root && q + 0 > 1 && d < 64) { if (tolower(cmd[q]) ~ re) m = 1; q = pp[q]; d++ }
+        if (q == root && m) print p " " cmd[p] } }'
+}
+
+stop_helpers() { # stop_helpers <session_helpers output>: after the session is gone, TERM each helper that still runs
+  # with the very same command line (exact PID; a reused PID runs another command and is left alone)
+  local p c n=0
+  [ -n "$1" ] || return 0
+  be_sleep "$SETTLE"
+  while read -r p c; do
+    [ -n "$p" ] || continue
+    [ "$(be_pid_cmd "$p" 2>/dev/null)" = "$c" ] || continue
+    pid_kill "$p" "$c" 2>/dev/null && n=$((n + 1))
+  done <<EOF
+$1
+EOF
+  [ "$n" = 0 ] || note "stopped $n helper process(es) the session left running"
+  return 0
 }
 
 wait_pid_gone() { # wait_pid_gone <pid> <match> <seconds>
@@ -791,10 +885,13 @@ claude_on_tty() { # claude_on_tty <tty>: a claude process runs on that tty
   be_procs | awk -v t="$1" '$2 == t { n = split($3, p, "/"); if (p[n] == "claude") f = 1 } END { exit !f }'
 }
 
-exit_session() { # exit_session <exit word> <seconds>: type it, verify the PID is gone; never force
+exit_session() { # exit_session <exit word> <seconds>: type it, verify the PID is gone; never force; then its helpers (rule 18)
+  local helpers
+  helpers=$(session_helpers "$T_PID")
   submit "$1"
   wait_pid_gone "$T_PID" "$T_MATCH" "$2" ||
     die 5 "PID $T_PID is still alive after '$1'; nothing was force-closed, the tab is left as it is"
+  stop_helpers "$helpers"
 }
 
 # ------------------------------------------------------------------ launching (rules 11 and 14)
@@ -935,8 +1032,8 @@ record_profile() { # record_profile <sid> <pid> <role> <dir>: the resume line na
 
 cmd_open() {
   local dir="" issue="" role=worker brief="" brief_file="" sid prefix line resume match entry group="" gfrom win=current out
-  local name="" place="" prompt
-  [ $# -ge 1 ] || die 2 "usage: open <dir> [--issue N] [--role worker|orchestrator] [--group G] [--name T] [--brief T|--brief-file F]"
+  local name="" place="" prompt tmux=0
+  [ $# -ge 1 ] || die 2 "usage: open <dir> [--issue N] [--role worker|orchestrator] [--group G] [--name T] [--tmux] [--brief T|--brief-file F]"
   dir=$1; shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -946,6 +1043,7 @@ cmd_open() {
       --name) name=${2:-}; [ -n "$name" ] || die 2 "--name needs a text"; shift 2 ;;
       --brief) brief=${2:-}; shift 2 ;;
       --brief-file) brief_file=${2:-}; shift 2 ;;
+      --tmux) tmux=1; shift ;;
       *) die 2 "open: unknown option '$1'" ;;
     esac
   done
@@ -973,7 +1071,12 @@ EOF
   fi
   # a role with a window of its own goes there; its group stays as found above
   out=$(role_window "$role"); [ -n "$out" ] && place=$out
-  [ -n "$place" ] && win=$(window_for_group "$place" "$(survey_json)")
+  if [ "$tmux" = 1 ]; then   # a detached tmux session, named after the home and the issue; no window is placed
+    win="tmux:$(be_tmux_name "$(tmux_base "$issue")")" || die 3 "no free tmux session name"
+    place=""
+  elif [ -n "$place" ]; then
+    win=$(window_for_group "$place" "$(survey_json)")
+  fi
   out=""
   sid=$(be_uuid)
   resume="cd $(shq "$dir") && $prefix --resume $sid"
@@ -993,6 +1096,10 @@ EOF
   record_profile "$sid" "${out##* }" "$role" "$dir"
   [ -n "$place" ] && [ "$win" = new ] && { cache_window "$place" "$(reg_read -r --arg s "$sid" '.[] | select(.session_id == $s) | .window // empty')" || note "window not cached"; }
   echo "$out"
+}
+
+tmux_base() { # tmux_base <issue> -> "<home folder>-<issue>" (or "-worker"), letters, digits, - and _ only
+  printf '%s-%s\n' "$(basename "$HOME_ROOT")" "${1:-worker}" | LC_ALL=C tr -c 'A-Za-z0-9_\n-' '-'
 }
 
 cmd_screen() {
@@ -1155,6 +1262,14 @@ codex_same_thread() { # a Codex tab is acted on only while its record still name
     die 3 "the Codex tab on $T_TTY no longer matches its thread record; it is listed only and nothing is typed"
 }
 
+not_caller() { # after resolve: refuse the session that runs this call (an orchestrator never closes or parks itself)
+  find_caller
+  if is_caller "$T_TTY" || { [ -n "$T_SID" ] && { [ "$T_SID" = "${CLAUDE_CODE_SESSION_ID:-}" ] || [ "$T_SID" = "${CODEX_THREAD_ID:-}" ]; }; }; then
+    die 3 "the tab on $T_TTY runs the session that called this; it never closes or parks itself"
+  fi
+  return 0
+}
+
 cmd_close() {
   local target issue="" repo=$HOME_REPO timeout=$EXIT_WAIT scr b n adopt=0 word
   [ $# -ge 1 ] || die 2 "usage: close <target> [--issue N] [--adopt] [--repo OWNER/REPO] [--timeout S]"
@@ -1172,6 +1287,7 @@ cmd_close() {
   printf '%s' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' ||
     die 2 "close needs the repo as OWNER/REPO (--repo, or repo in home.config)"
   need_helpers; resolve "$target"
+  not_caller
   [ "$adopt" = 1 ] && adopt_target "$target"
   [ "$T_REG" = 1 ] || [ "$ADOPT_NEW" = 1 ] ||
     die 3 "close works only on tabs this home opened (none recorded on $T_TTY; the owner's own tab needs --adopt)"
@@ -1224,6 +1340,7 @@ cmd_park() {
     esac
   done
   need_helpers; resolve "$target"
+  not_caller
   [ "$adopt" = 1 ] && adopt_target "$target"
   [ "$T_REG" = 1 ] || [ "$ADOPT_NEW" = 1 ] || die 3 "park works only on tabs this home opened (the owner's own tab needs --adopt)"
   has_resume || die 3 "park needs a session whose id is known (launched with one, or named in its session file)"

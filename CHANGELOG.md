@@ -4,6 +4,22 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.5.0] - 2026-12-02
+
+### Added
+- Terminal helpers: a tmux pane is a tab. `term.sh open --tmux` starts a session in a detached tmux session named `<home folder>-<issue>` and records it like any tab; `screen`, `state`, `send`, `park`, `close`, `finished` and `survey` work on a pane by its tty, and its title is the tmux session name. Orchestrators that run workers while the owner is away can now close and park them through `term.sh` instead of a raw kill (HOME-496).
+- `close` and `park` stop the session's own helpers after the session has exited: processes below it that match the new key `term.helpers_re` (default `playwright|mcp|modelcontextprotocol`; empty turns it off) and their children, such as a Playwright MCP server and its browser. Each by exact PID and only while its command line is unchanged; the session's own process is still never signalled (HOME-498, HOME-062).
+- `templates/settings.json`: a `permissions` block that lets `scripts/term/term.sh close` and `park` run with no permission prompt in a tab that is not in bypass mode, and keeps `--adopt` (the owner's own tab) asked (HOME-499).
+- OpenSpec change `close-without-prompt`.
+
+### Changed
+- `close` and `park` refuse the session that runs the call: an orchestrator never closes or parks itself (HOME-497).
+- `bash-guard`: the text of a heredoc fed to a text-only command (cat, tee, gh, git, home-log, pbcopy, wc, jq, grep, head, tail, sort) is no longer read as commands when its delimiter is quoted, so a brief or issue body that mentions a kill is not blocked. With a bare delimiter only its lines with `$(` or a backquote are read; a heredoc fed to a shell or an interpreter, or piped on, is read as before (HOME-500).
+- The orchestrate skill: close and park only through `term.sh`, never with a raw kill or `tmux kill-session`; start a worker that runs while the owner is away with `term.sh open --tmux`.
+
+### Do by hand (optional)
+- `scripts/base-update` prints `templates/settings.json changed`. To close and park without a prompt, copy its `permissions` block into `.claude/settings.json` (keep `enabledPlugins`). Leave it out to keep the prompt.
+
 ## [1.4.1] - 2026-11-27
 
 ### Fixed
