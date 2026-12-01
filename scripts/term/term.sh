@@ -388,14 +388,14 @@ be_front_window() { # -> id of the frontmost window
 }
 
 be_procs() { ps -axo pid=,tty=,command= 2>/dev/null; }          # -> "<pid> <tty> <command>"
-be_pid_cmd() { local c; c=$(ps -p "$1" -o command= 2>/dev/null) || return 1; [ -n "$c" ] || return 1; printf '%s\n' "$c"; }
+be_pid_cmd() { local c; c=$(ps -ww -p "$1" -o command= 2>/dev/null) || return 1; [ -n "$c" ] || return 1; printf '%s\n' "$c"; }
 be_pid_tty() { ps -p "$1" -o tty= 2>/dev/null | tr -d ' '; }
 be_pid_ppid() { ps -p "$1" -o ppid= 2>/dev/null | tr -d ' '; }
 be_self_pid() { echo $$; }   # this script's own process: the start of the walk to the calling session
 be_pid_env() { ps eww -o command= -p "$1" 2>/dev/null; }   # -> the command line, then its environment (own processes)
 be_pid_cwd() { lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1; }
 be_kill() { kill -TERM "$1"; }
-be_ps_tree() { ps -axo pid=,ppid=,command= 2>/dev/null; }   # -> "<pid> <ppid> <command>"
+be_ps_tree() { ps -ww -axo pid=,ppid=,command= 2>/dev/null; }   # -> "<pid> <ppid> <command>"
 be_tmux_name() { # be_tmux_name <base> -> a tmux session name not in use: <base>, else <base>-2, <base>-3, ...
   local n=1 c=$1
   while tmux has-session -t "=$c" 2>/dev/null; do n=$((n + 1)); c="$1-$n"; done
