@@ -4,6 +4,11 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.4.3] - 2026-11-30
+
+### Fixed
+- The guards no longer let everything through when `jq` is missing. `bash-guard`, `sensitive-guard` and the Codex dispatcher `codex-pre-tool` read the tool call with `jq`; without it they read nothing and exited 0. They now refuse (exit 2, "install jq") when `jq` is missing and when the input is not JSON; tests hide `jq` from the `PATH` (HOME-494).
+
 ## [1.4.2] - 2026-11-30
 
 ### Fixed

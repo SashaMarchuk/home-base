@@ -11,6 +11,9 @@ set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd -P)
 . "$HERE/lib/config"
 IN=$(cat)
+# Without jq (or with input jq cannot read) nothing can be checked: refuse rather than let it through.
+command -v jq >/dev/null 2>&1 || { echo "sensitive-guard: blocked: jq is not installed, so the guard cannot read the change. Install jq (https://jqlang.org/download/)." >&2; exit 2; }
+printf '%s' "$IN" | jq empty >/dev/null 2>&1 || { echo "sensitive-guard: blocked: the hook input could not be read as JSON." >&2; exit 2; }
 args=()
 pv=$(cfg guard.private_values); [ -n "$pv" ] && [ -f "$pv" ] && args+=(--private "$pv")
 
