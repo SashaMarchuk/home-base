@@ -16,8 +16,9 @@
 # Heredoc text is not a command: the body of a heredoc fed to a text-only command (cat, tee, gh, git,
 # home-log, pbcopy, wc, jq, grep, head, tail, sort) is skipped when its delimiter is quoted (<<'EOF', <<"EOF",
 # <<\EOF), so nothing in it expands. A bare delimiter (the shell expands $( ) in the body), a heredoc fed to
-# anything else (a shell, an interpreter, xargs), a pipe on its line, or a delimiter the guard cannot read: the
-# whole command is read line by line as before.
+# anything else (a shell, an interpreter, xargs), a pipe or a redirection to another descriptor on its line, a line
+# that goes on with a backslash, a process substitution or coproc anywhere, or a delimiter the guard cannot read:
+# the whole command is read line by line as before.
 # Not seen: a kill inside a script file or another interpreter. The agent session is the
 # nearest process above the hook whose command is named exactly claude or codex.
 # The command is .tool_input.command (Claude Code, Codex Bash) or .tool_input.cmd
@@ -44,12 +45,11 @@ SCAN=$(printf '%s\n' "$CMD" | awk '
     return w
   }
   function istext(w) { return w ~ /^(cat|tee|gh|git|home-log|pbcopy|wc|jq|grep|head|tail|sort|=)$/ }
-  function sink(pre,   n, a, i, outer) {   # the command fed by "<<" is text-only, and so is the command around a $( or ` it sits in
-    n = split(pre, a, /[;&|(`]/); if (!istext(word(a[n]))) return 0
-    i = index(pre, "$("); if (index(pre, "`") && (!i || index(pre, "`") < i)) i = index(pre, "`")
-    if (!i) return 1
-    outer = substr(pre, 1, i - 1); n = split(outer, a, /[;&|(]/)
-    return a[n] ~ /[^[:space:]]/ && istext(word(a[n])) || a[n] ~ /^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=$/
+  function sink(pre,   np, p, i, m, a) {   # the command fed by "<<" is text-only, and so is every command around each $( or ` it sits in
+    gsub(/[0-9]*[<>]&[0-9-]*/, " ", pre)   # a redirection such as >&2 is no command separator
+    np = split(pre, p, /\$\(|`/)
+    for (i = 1; i <= np; i++) { m = split(p[i], a, /[;&|(]/); if (!istext(word(a[m]))) return 0 }
+    return 1
   }
   q > 0 {   # inside a heredoc body
     t = $0; if (strip[1]) sub(/^\t+/, "", t)
@@ -58,6 +58,7 @@ SCAN=$(printf '%s\n' "$CMD" | awk '
     next
   }
   { print; rest = $0; pre = ""; first = q + 1
+    if ($0 ~ /[<>]\(|(^|[^A-Za-z0-9_])coproc([^A-Za-z0-9_]|$)/) bad = 1   # a process substitution or coproc anywhere: text may reach a shell
     while (match(rest, /<<-?[[:space:]]*(\\|["\047])?[A-Za-z_][A-Za-z0-9_]*["\047]?/)) {
       op = substr(rest, RSTART, RLENGTH); before = substr(rest, 1, RSTART - 1)
       if (substr(before, length(before), 1) == "<" || substr(rest, RSTART + RLENGTH - 1 + 1, 1) == "<") { pre = pre before op; rest = substr(rest, RSTART + RLENGTH); continue }
@@ -69,7 +70,8 @@ SCAN=$(printf '%s\n' "$CMD" | awk '
       pre = pre op
     }
     # the text goes on to another command (a pipe, a process substitution): read it as before
-    if ($0 ~ /\||[<>]\(/) for (i = first; i <= q; i++) sk[i] = 0
+    if ($0 ~ /\||[<>]\(|[<>]&[[:space:]]*[^12[:space:]-]/) for (i = first; i <= q; i++) sk[i] = 0
+    if (q >= first && $0 ~ /\\$/) bad = 1   # the line goes on (a pipe may follow): read the whole command
   }
   END { if (q > 0 || bad) print "@@bash-guard: read the whole command@@" }') || SCAN=""
 # Unsure (awk failed, printed nothing, a delimiter it could not read or a heredoc it never saw end): read everything.
