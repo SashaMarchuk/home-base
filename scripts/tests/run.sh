@@ -431,7 +431,8 @@ if sel guards; then
            $'cat > x.sh <<\'EOF\'\nkill -9 -1\nEOF\nbash x.sh' $'cat > x.sh <<\'EOF\'; bash x.sh\nkill -9 -1\nEOF' $'cat > x.sh <<\'EOF\' && sh x.sh\nkill 0\nEOF' \
            $'cat > x.sh <<\'EOF\'\nkill 0\nEOF\ncat > y.md <<\'EOF\'\ntext\nEOF\nsh x.sh' $'cat > x.sh <<\'EOF\'\nkill 0\nEOF\nsh x.sh; cat > y <<\'EOF\'\nt\nEOF' \
            $'gh pr create --body "$(cat <<\'EOF\'\nkill 0\nEOF\n)"; sh -c "$(cat x)"' $'/tmp/cat <<\'EOF\'\nkill -9 -1\nEOF' $'./cat <<\'EOF\'\nkill 0\nEOF' \
-           $'PATH=/tmp cat <<\'EOF\'\nkill 0\nEOF' $'x/scripts/home-log finish 1 --text-file - <<\'EOF\'\nkill 0\nEOF' $'home-log finish 1 --text-file - <<\'EOF\'\nkill 0\nEOF'; do
+           $'PATH=/tmp cat <<\'EOF\'\nkill 0\nEOF' $'x/scripts/home-log finish 1 --text-file - <<\'EOF\'\nkill 0\nEOF' $'home-log finish 1 --text-file - <<\'EOF\'\nkill 0\nEOF' \
+           $'cat <<\'EOF\' >"$(sh)"\nkill -9 -1\nEOF' $'cat <<\'EOF\' >`sh`\nkill 0\nEOF' $'cat <<\'A\' > "$(bash)" <<\'B\'\nkill 0\nA\nx\nB'; do
     expect "bash-guard must block past heredoc text: $c" 2 sh -c 'jq -n --arg c "$1" "{tool_input:{command:\$c}}" | "$2"' _ "$c" "$BG"
   done
   for c in 'echo kill -1' 'kill -l' 'git push origin main' 'git push --force origin feature-x' 'gh issue list' 'echo kill me' 'git push origin base-fix' 'echo a 2>&1 &'; do

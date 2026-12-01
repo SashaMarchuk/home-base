@@ -73,6 +73,7 @@ SCAN=$(printf '%s\n' "$CMD" | awk 'BEGIN { clean = 1 }
       if (rest != "" && rest !~ /^[[:space:];&|<>)]/) bad = 1   # a delimiter that is not one plain word: read the whole command
       q++; strip[q] = (op ~ /^<<-/); qt[q] = (op ~ /["\047\\]/)
       d = op; sub(/^<<-?[[:space:]]*(\\|["\047])?/, "", d); sub(/["\047]$/, "", d); dl[q] = d
+      if (q == first) after = rest   # the line after its first <<
       sk[q] = clean && sink(pre)   # only while nothing but skipped heredocs came before: no earlier line can enclose it
       pre = pre op
     }
@@ -80,6 +81,8 @@ SCAN=$(printf '%s\n' "$CMD" | awk 'BEGIN { clean = 1 }
     # descriptor may hand the text to something else, so such a line is read as before
     l = $0; gsub(/[0-9]*[<>]&[12-]/, " ", l)
     if (l ~ /[;&|]|[<>]\(/) for (i = first; i <= q; i++) sk[i] = 0
+    # a $( or backquote after a << (a redirection target) runs after the heredoc is set up and may read it
+    if (q >= first && (index(after, "$(") || index(after, "`"))) for (i = first; i <= q; i++) sk[i] = 0
     if (q >= first && $0 ~ /\\$/) bad = 1   # the line goes on (a pipe may follow): read the whole command
     # Text is skipped only in a command made of text heredocs alone: any other line before one reads every later
     # heredoc (it may open a context that runs the text), and any other line after one reads the whole command
