@@ -7,13 +7,13 @@ Take a release into your home with `scripts/base-update` (see "Take base updates
 ## [1.5.0] - 2026-12-02
 
 ### Added
-- Terminal helpers: a tmux pane is a tab. `term.sh open --tmux` starts a session in a detached tmux session named `<home folder>-<issue>` and records it like any tab; `screen`, `state`, `send`, `park`, `close`, `finished` and `survey` work on a pane by its tty, and its title is the tmux session name. Orchestrators that run workers while the owner is away can now close and park them through `term.sh` instead of a raw kill (HOME-496).
+- Terminal helpers: a tmux pane is a tab. `term.sh open --tmux` starts a session in a detached tmux session named `<home folder>-<issue>` and records it like any tab; `screen`, `state`, `send`, `park`, `close`, `finished` and `survey` work on a pane by its tty, and its title is the tmux session name. A tmux pane starts with a clean login environment, and `resume`, `thaw` and `reopen` bring such a session back into tmux. Orchestrators that run workers while the owner is away can now close and park them through `term.sh` instead of a raw kill (HOME-496).
 - `close` and `park` stop the session's own helpers after the session has exited: processes below it that match the new key `term.helpers_re` (default `playwright|mcp|modelcontextprotocol`; empty turns it off) and their children, such as a Playwright MCP server and its browser. Each by exact PID and only while its command line is unchanged; the session's own process is still never signalled (HOME-498, HOME-062).
 - `templates/settings.json`: a `permissions` block that lets `scripts/term/term.sh close` and `park` run with no permission prompt in a tab that is not in bypass mode, and keeps `--adopt` (the owner's own tab) asked (HOME-499).
 - OpenSpec change `close-without-prompt`.
 
 ### Changed
-- `close` and `park` refuse the session that runs the call, and any call made from a worker that `term.sh open` started (only the orchestrator or the owner closes or parks): an orchestrator never closes or parks itself (HOME-497).
+- `close` and `park` refuse the session that runs the call, and any call made from a worker that `term.sh open` started (only the orchestrator or the owner closes or parks): an orchestrator never closes or parks itself (HOME-497). A worker of a related home (`homes.<name>.path`) is refused too, and `park`, like `close`, needs `--adopt` on a tab recorded as the owner's own.
 - The orchestrate skill: close and park only through `term.sh`, never with a raw kill or `tmux kill-session`; start a worker that runs while the owner is away with `term.sh open --tmux`; write a brief with the file tool, not a shell heredoc (the bash guard reads heredoc text as commands).
 
 ### Do by hand (optional)

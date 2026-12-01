@@ -1113,6 +1113,10 @@ EOF
   echo "$out"
 }
 
+whole_number() { # whole_number <value> <option>: a plain number of 1 to 6 digits, else exit 2 (it reaches shell arithmetic)
+  printf '%s' "$1" | grep -Eq '^[0-9]{1,6}$' || die 2 "$2 must be a whole number, not '$1'"
+}
+
 tmux_again() { # tmux_again <session id> -> "tmux:<free name>" when the session last ran in a tmux pane; rc 1 otherwise
   # (resume, thaw and reopen bring such a session back into tmux, never into a terminal window)
   local w
@@ -1168,7 +1172,7 @@ cmd_send() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --after) after=${2:-}; after_set=1; shift 2 ;;
-      --timeout) timeout=${2:-}; shift 2 ;;
+      --timeout) timeout=${2:-}; whole_number "$timeout" --timeout; shift 2 ;;
       *) die 2 "send: unknown option '$1'" ;;
     esac
   done
@@ -1327,7 +1331,7 @@ cmd_close() {
       --issue) issue=${2:-}; shift 2 ;;
       --adopt) adopt=1; shift ;;
       --repo) repo=${2:-}; shift 2 ;;
-      --timeout) timeout=${2:-}; shift 2 ;;
+      --timeout) timeout=${2:-}; whole_number "$timeout" --timeout; shift 2 ;;
       *) die 2 "close: unknown option '$1'" ;;
     esac
   done
@@ -1383,10 +1387,11 @@ cmd_park() {
     case "$1" in
       --issue) issue=${2:-}; shift 2 ;;
       --adopt) adopt=1; shift ;;
-      --timeout) timeout=${2:-}; shift 2 ;;
+      --timeout) timeout=${2:-}; whole_number "$timeout" --timeout; shift 2 ;;
       *) die 2 "park: unknown option '$1'" ;;
     esac
   done
+  case "$issue" in *[!0-9]*) die 2 "issue must be a number" ;; esac
   need_helpers; resolve "$target"
   not_caller
   [ "$adopt" = 1 ] && adopt_target "$target"

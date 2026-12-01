@@ -11,12 +11,16 @@
 - **WHEN** the issue of a session in a tmux pane has the final comment of its run, and `term.sh close <its tty>` runs
 - **THEN** `/exit` is typed into the pane, the process is gone, then the pane's shell exits and the pane closes
 
+#### Scenario: Resume a parked tmux worker
+- **WHEN** a session opened with `--tmux` is parked and later resumed, thawed or reopened
+- **THEN** it starts in a new detached tmux session, not in a terminal window, with a clean login environment
+
 #### Scenario: A pane that moved
 - **WHEN** the recorded pane id no longer runs on the recorded tty
 - **THEN** the verb finds no live tab and nothing is typed
 
 ### Requirement: HOME-497 Never the calling session, never from a worker
-`term.sh close` and `term.sh park` SHALL exit 3 with nothing typed and nothing recorded when the target tab runs the session that called them, or when the calling session is an open worker of this home's registry, the calling session found by the first agent process above the call or by `CLAUDE_CODE_SESSION_ID` / `CODEX_THREAD_ID`.
+`term.sh close` and `term.sh park` SHALL exit 3 with nothing typed and nothing recorded when the target tab runs the session that called them, or when the calling session is an open worker in this home's registry or in that of a related home (`homes.<name>.path`; a registry that cannot be read refuses too), the calling session found by the first agent process above the call or by `CLAUDE_CODE_SESSION_ID` / `CODEX_THREAD_ID`.
 
 #### Scenario: An orchestrator closes itself
 - **WHEN** an orchestrator runs `term.sh close <its own tty>`

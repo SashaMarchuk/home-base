@@ -914,6 +914,15 @@ check "r18 park of a recorded owner tab without --adopt -> refused" [ "$(rc_of t
 check "r18 owner tab: home-log not called" [ ! -f "$T/home-log.calls" ]
 check "r18 owner tab still alive" alive 702
 reset; new_tab --issue 12; issue 12 final
+for v in 'SECONDS[$(touch x)0]' '1+1' '-5' ''; do
+  check "r18 close --timeout '$v' -> usage error" [ "$(rc_of ts close "$TTY" --timeout "$v")" = 2 ]
+  check "r18 park --timeout '$v' -> usage error" [ "$(rc_of ts park "$TTY" --issue 12 --timeout "$v")" = 2 ]
+  check "r18 send --timeout '$v' -> usage error" [ "$(rc_of ts send "$TTY" hi --timeout "$v")" = 2 ]
+done
+check "r18 park --issue that is not a number -> usage error" [ "$(rc_of ts park "$TTY" --issue '1;2')" = 2 ]
+check "r18 bad options: nothing typed" [ -z "$(keys)" ]
+check "r18 close --timeout 30 still works" ts close "$TTY" --timeout 30
+reset; new_tab --issue 12; issue 12 final
 fproc 61001 "$PID" "node /x/node_modules/@playwright/mcp/cli.js --user-data-dir /x/pw-1"
 fproc 61002 61001 "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta --user-data-dir=/x/pw-1"
 fproc 61003 "$PID" "node /x/dev-server.js"
