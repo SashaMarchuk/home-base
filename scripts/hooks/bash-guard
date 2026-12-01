@@ -38,11 +38,16 @@ CMD=$(jq -r '.tool_input.command // .tool_input.cmd // empty
 [ -n "$CMD" ] || exit 0
 # SCAN: the command with the text of heredocs fed to text-only commands taken out (see the header).
 SCAN=$(printf '%s\n' "$CMD" | awk 'BEGIN { clean = 1 }
-  function word(seg,   w) {   # the command word of a simple command: assignments and leading blanks dropped, no path
+  function word(seg,   w) {   # the command word of a simple command, with leading blanks dropped
     w = seg; sub(/^[[:space:]]+/, "", w)
-    while (w ~ /^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+/) sub(/^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+/, "", w)
-    if (w ~ /^[A-Za-z_][A-Za-z0-9_]*=/) return "="   # only an assignment: x=$(cat <<EOF ...) keeps text
-    split(w, ws, /[[:space:]]+/); w = ws[1]; sub(/^.*\//, "", w)
+    if (w ~ /^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*$/) return "="   # only an assignment: x=$(cat <<EOF ...) keeps text
+    if (w ~ /^[A-Za-z_][A-Za-z0-9_]*=/) return ""   # an assignment before a command (PATH=...) may change what runs
+    split(w, ws, /[[:space:]]+/); w = ws[1]
+    # A path names the program itself: only scripts/home-log of this home and programs in /bin and /usr/bin count
+    # (another path, such as /tmp/cat, may be any program)
+    if (w ~ /^(\.\/)?scripts\/home-log$/) return "home-log"
+    if (w ~ /\//) { if (w !~ /^\/(usr\/)?bin\/[a-z]+$/) return ""; sub(/^.*\//, "", w) }
+    if (w == "home-log") return ""   # a bare home-log is whatever PATH finds
     if (w == "git" || w == "gh") w = w " " ws[2]   # an alias of either may run a shell: only known subcommands count
     return w
   }

@@ -412,7 +412,7 @@ if sel guards; then
            $'cat > b.md <<"EOF"\nkill the old tab later\nNever run kill -9 on a PID.\nEOF' \
            $'gh issue create --title t --body-file - <<"EOF"\npkill and killall are blocked\nEOF' \
            $'cat <<-\'EOF\'\n\tkill 12 later\n\tEOF' $'git commit -F - <<\\EOF\nkill 0 is refused\nEOF' "cat <<< 'kill 12'" \
-           $'gh pr create --title t --body "$(cat <<\'EOF\'\nNever kill 12 by hand.\nEOF\n)"' $'BODY=$(cat <<\'EOF\'\nkill 0 is refused\nEOF\n)' $'cat >&2 <<\'EOF\'\nkill 12 later\nEOF' \
+           $'gh pr create --title t --body "$(cat <<\'EOF\'\nNever kill 12 by hand.\nEOF\n)"' $'BODY=$(cat <<\'EOF\'\nkill 0 is refused\nEOF\n)' $'cat >&2 <<\'EOF\'\nkill 12 later\nEOF' $'/bin/cat > a.md <<\'EOF\'\nkill 5 later\nEOF' $'scripts/home-log finish 1 --text-file - <<\'EOF\'\nkill 6 later\nEOF' \
            $'cat > a.md <<\'EOF\'\nkill 1 later\nEOF\ncat > b.md <<\'EOF\'\nkill 2 later\nEOF' $'gh pr create --body "$(cat <<\'EOF\'\nkill 3 later\nEOF\n)"\ngh issue comment 1 --body-file - <<\'EOF\'\nkill 4 later\nEOF'; do
     expect "bash-guard must allow heredoc text: $c" 0 sh -c 'jq -n --arg c "$1" "{tool_input:{command:\$c}}" | "$2"' _ "$c" "$BG"
   done
@@ -430,7 +430,8 @@ if sel guards; then
            $'gh myalias <<\'EOF\'\nkill 0\nEOF' $'gh extension exec x <<\'EOF\'\nkill 0\nEOF' \
            $'cat > x.sh <<\'EOF\'\nkill -9 -1\nEOF\nbash x.sh' $'cat > x.sh <<\'EOF\'; bash x.sh\nkill -9 -1\nEOF' $'cat > x.sh <<\'EOF\' && sh x.sh\nkill 0\nEOF' \
            $'cat > x.sh <<\'EOF\'\nkill 0\nEOF\ncat > y.md <<\'EOF\'\ntext\nEOF\nsh x.sh' $'cat > x.sh <<\'EOF\'\nkill 0\nEOF\nsh x.sh; cat > y <<\'EOF\'\nt\nEOF' \
-           $'gh pr create --body "$(cat <<\'EOF\'\nkill 0\nEOF\n)"; sh -c "$(cat x)"'; do
+           $'gh pr create --body "$(cat <<\'EOF\'\nkill 0\nEOF\n)"; sh -c "$(cat x)"' $'/tmp/cat <<\'EOF\'\nkill -9 -1\nEOF' $'./cat <<\'EOF\'\nkill 0\nEOF' \
+           $'PATH=/tmp cat <<\'EOF\'\nkill 0\nEOF' $'x/scripts/home-log finish 1 --text-file - <<\'EOF\'\nkill 0\nEOF' $'home-log finish 1 --text-file - <<\'EOF\'\nkill 0\nEOF'; do
     expect "bash-guard must block past heredoc text: $c" 2 sh -c 'jq -n --arg c "$1" "{tool_input:{command:\$c}}" | "$2"' _ "$c" "$BG"
   done
   for c in 'echo kill -1' 'kill -l' 'git push origin main' 'git push --force origin feature-x' 'gh issue list' 'echo kill me' 'git push origin base-fix' 'echo a 2>&1 &'; do
