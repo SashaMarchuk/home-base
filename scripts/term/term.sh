@@ -54,7 +54,8 @@
 # A tab title is never accepted: titles drift.
 #
 # --adopt (close and park): the owner's own tab, opened by hand and not in the registry. Use it
-# only when the owner named this tab or asked to close it. A tab recorded this way stays the owner's:
+# only when the owner named this tab or asked to close it, as TERM_SH_ADOPT=yes scripts/term/term.sh ... --adopt
+# (without TERM_SH_ADOPT=yes, --adopt exits 2: the assignment keeps the call out of the no-prompt allow-list). A tab recorded this way stays the owner's:
 # close needs --adopt on it every time, and finished keeps it (keep:owner-tab). The target must be a tty; exactly one
 # claude process must run on it (its exact PID, command line checked) and its screen must read.
 # Every other check stays. Close with --adopt checks the issue when one is given and needs none
@@ -1113,6 +1114,13 @@ EOF
   echo "$out"
 }
 
+owner_word() { # owner_word <adopt 0|1>: --adopt (the owner's own tab) also needs TERM_SH_ADOPT=yes in the environment
+  # An assignment before the command is the only way to set it, and it keeps the command out of the no-prompt
+  # allow-list of templates/settings.json, so the owner is always asked (a flag spelled through shell expansion is not).
+  [ "$1" = 0 ] || [ "${TERM_SH_ADOPT:-}" = yes ] ||
+    die 2 "--adopt needs the owner's word: run it as 'TERM_SH_ADOPT=yes scripts/term/term.sh ... --adopt', only when the owner named this tab"
+}
+
 whole_number() { # whole_number <value> <option>: a plain number of 1 to 6 digits, else exit 2 (it reaches shell arithmetic)
   printf '%s' "$1" | grep -Eq '^[0-9]{1,6}$' || die 2 "$2 must be a whole number, not '$1'"
 }
@@ -1349,6 +1357,7 @@ cmd_close() {
     esac
   done
   case "$issue" in *[!0-9]*) die 2 "issue must be a number" ;; esac
+  owner_word "$adopt"
   printf '%s' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' ||
     die 2 "close needs the repo as OWNER/REPO (--repo, or repo in home.config)"
   need_helpers; resolve "$target"
@@ -1405,6 +1414,7 @@ cmd_park() {
     esac
   done
   case "$issue" in *[!0-9]*) die 2 "issue must be a number" ;; esac
+  owner_word "$adopt"
   need_helpers; resolve "$target"
   not_caller
   [ "$adopt" = 1 ] && adopt_target "$target"
