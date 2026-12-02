@@ -11,7 +11,7 @@
 # to base-owned files are then merged back (three-way: the release you were on, the new release, your
 # file): a clean merge is kept in the commit; on a conflict the commit holds the release's file and your
 # working tree holds the merge with conflict markers, left for you (or the base-update skill) to resolve.
-# An edit to code (anything under scripts/ or .githooks/, .codex/hooks.json, any executable file) is
+# An edit to code (anything under scripts/, .githooks/ or .github/, .codex/hooks.json, any executable file) is
 # never kept unreviewed: the commit and the working tree keep the release's file, and the merge (clean or
 # with markers) waits in .local/base-update/review-<to>/, not executable. Text (skills, templates, rules) is kept.
 # The update commit runs no commit hook.
@@ -112,8 +112,8 @@ markers_ok() { # markers_ok <file>: one BASE:BEGIN, one BASE:END, one BUFFER 4/4
   awk '/^<!-- BASE:BEGIN/ { b++; if (!bl) bl = NR } /^<!-- BASE:END/ { e++; el = NR } /^<!-- BUFFER 4\/4/ { f++; fl = NR }
        END { exit !(b == 1 && e == 1 && f == 1 && bl < el && el < fl) }' "$1"
 }
-is_guard() { # code: an edit to it is never kept unreviewed (any script, hook or executable file)
-  printf '%s\n' "$1" | grep -qE '^(scripts/|\.githooks/|\.codex/hooks\.json$)' && return 0
+is_guard() { # code: an edit to it is never kept unreviewed (any script, hook, CI workflow or executable file)
+  printf '%s\n' "$1" | grep -qE '^(scripts/|\.githooks/|\.github/|\.codex/hooks\.json$)' && return 0
   [ "$(mode_of "$new" "$1")" = 100755 ] || [ "$(mode_of "$pre" "$1")" = 100755 ]
 }
 mode_of() { R ls-tree "$1" -- "$2" 2>/dev/null | awk '{ print $1; exit }'; }

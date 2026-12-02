@@ -143,16 +143,18 @@ git -C "$H" config --unset core.hooksPath
 
 # 3c. Edits that merge cleanly are kept: a file the release does not touch, and other lines of a file it changes.
 printf 'one\ntwo\nthree\nfour\nfive\n' > "$B/templates/multi"; printf '1.3.1\n' > "$B/VERSION"
+mkdir -p "$B/.github/workflows"; printf 'on: push\n' > "$B/.github/workflows/w.yml"; printf 'flows .github/\n' >> "$B/base.manifest"
 git -C "$B" add -A; git -C "$B" commit -q -m "release 1.3.1"; git -C "$B" tag -a v1.3.1 -m v1.3.1
 printf 'ONE\ntwo\nthree\nfour\nfive\n' > "$B/templates/multi"; claude "base rules three" > "$B/CLAUDE.md"; printf '1.3.2\n' > "$B/VERSION"
 git -C "$B" add -A; git -C "$B" commit -q -m "release 1.3.2"; git -C "$B" tag -a v1.3.2 -m v1.3.2
 H="$T/merged"; mkhome "$H" v1.3.1
-printf 'one\ntwo\nthree\nfour\nfive, mine\n' > "$H/templates/multi"; printf '{"hooks":2, "mine":1}\n' > "$H/templates/settings.json"; printf 'new in 1.1, mine\n' > "$H/scripts/new-thing"
+printf 'on: push # mine\n' > "$H/.github/workflows/w.yml"; printf 'one\ntwo\nthree\nfour\nfive, mine\n' > "$H/templates/multi"; printf '{"hooks":2, "mine":1}\n' > "$H/templates/settings.json"; printf 'new in 1.1, mine\n' > "$H/scripts/new-thing"
 git -C "$H" commit -q -am "edit base files"
 run bash "$H/scripts/base-update" 1.3.2
 [ "$RC" = 4 ] && [ "$(git -C "$H" show HEAD:templates/multi | tr '\n' ' ')" = "ONE two three four five, mine " ] && ok || bad "merged: both changes kept in the commit"
 [ "$(git -C "$H" show HEAD:templates/settings.json)" = '{"hooks":2, "mine":1}' ] && ok || bad "merged: an edit to a text file the release does not touch is kept"
 [ "$(git -C "$H" show HEAD:scripts/new-thing)" = "new in 1.1" ] && [ "$(cat "$H/scripts/new-thing")" = "new in 1.1" ] && [ "$(cat "$H/.local/base-update/review-v1.3.2/scripts/new-thing")" = "new in 1.1, mine" ] && has "HELD" && ok || bad "merged: a clean edit to a script is held, not kept"
+[ "$(cat "$H/.github/workflows/w.yml")" = "on: push" ] && grep -q mine "$H/.local/base-update/review-v1.3.2/.github/workflows/w.yml" && ok || bad "merged: a clean edit to a CI workflow is held"
 [ -z "$(git -C "$H" status --porcelain --untracked-files=no)" ] && [ "$(ver "$H")" = 1.3.2 ] && ok || bad "merged: nothing is left uncommitted"
 has "merged into v1.3.2 and kept" && ! has "CONFLICT" && ok || bad "merged: kept edits listed"
 git -C "$H" show HEAD:CLAUDE.md | grep -q 'base rules three' && ok || bad "merged: the base block takes the release"
