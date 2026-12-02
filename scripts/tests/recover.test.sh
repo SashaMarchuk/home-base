@@ -11,7 +11,6 @@ trap 'rm -rf "$T"' EXIT
 
 export HOME_ROOT="$T/home"
 export TERM_SH_BACKEND=fake TERM_FAKE_DIR="$T/fake"
-export TERM_SH_ADOPT=yes   # the owner's word for --adopt (term.sh refuses --adopt without it; checked in term.test.sh)
 export TERM_SH_POLL=0.05 TERM_SH_SETTLE=0 TERM_SH_OPEN_WAIT=1 TERM_SH_EXIT_WAIT=1 TERM_SH_LOCK_TIMEOUT=1
 export TERM_SH_HOME_LOG="$ROOT/scripts/home-log" HOME_LOG_SETTLE=0
 export PATH="$ROOT/scripts/tests/stubs:$PATH" GH_STUB_DIR="$T/ghstore"

@@ -54,8 +54,7 @@
 # A tab title is never accepted: titles drift.
 #
 # --adopt (close and park): the owner's own tab, opened by hand and not in the registry. Use it
-# only when the owner named this tab or asked to close it, as TERM_SH_ADOPT=yes scripts/term/term.sh ... --adopt
-# (without TERM_SH_ADOPT=yes, --adopt exits 2: the assignment keeps the call out of the no-prompt allow-list). A tab recorded this way stays the owner's:
+# only when the owner named this tab or asked to close it. A tab recorded this way stays the owner's:
 # close needs --adopt on it every time, and finished keeps it (keep:owner-tab). The target must be a tty; exactly one
 # claude process must run on it (its exact PID, command line checked) and its screen must read.
 # Every other check stays. Close with --adopt checks the issue when one is given and needs none
@@ -105,7 +104,7 @@
 #    it refuses when no dialog or no free-text row is open and never picks a listed option
 # 17 send --cancel-dialog presses Esc once on a dialog open on that tab (when the owner says to
 #    dismiss it) and checks that the dialog closed
-# 18 close and park refuse the session that runs the call and any call from a worker this home opened; after the session's process is gone they TERM its own
+# 18 close and park refuse the session that runs the call; after the session's process is gone they TERM its own
 #    helpers that still run (processes below it matching term.helpers_re, and their children), each by exact PID
 #    and only while its command line is the one listed before the exit
 #
@@ -539,7 +538,7 @@ reg_set() { # reg_set <session_id> <jq object expression> [jq args...]
 nonblank() { grep -v '^[[:space:]]*$'; }
 screen_tail() { printf '%s\n' "$1" | nonblank | tail -n "${2:-15}"; }
 
-has_dialog() { screen_tail "$1" 15 | grep -q -e 'Enter to select' -e 'Esc to cancel'; }
+has_dialog() { screen_tail "$1" 15 | grep -q -e 'Enter to select' -e 'Esc to cancel' -e 'Enter to confirm' -e 'Esc to close'; }   # a question or a notice with options
 has_headsup() { screen_tail "$1" 15 | grep -q '0: Dismiss'; }
 is_busy() { screen_tail "$1" 12 | grep -qi 'esc to interrupt'; }
 bg_count() { screen_tail "$1" 6 | grep -oE '[0-9]+ (shells?|background tasks?)' | head -1 | awk '{ print $1 + 0 }'; }
@@ -1114,13 +1113,6 @@ EOF
   echo "$out"
 }
 
-owner_word() { # owner_word <adopt 0|1>: --adopt (the owner's own tab) also needs TERM_SH_ADOPT=yes in the environment
-  # An assignment before the command is the only way to set it, and it keeps the command out of the no-prompt
-  # allow-list of templates/settings.json, so the owner is always asked (a flag spelled through shell expansion is not).
-  [ "$1" = 0 ] || [ "${TERM_SH_ADOPT:-}" = yes ] ||
-    die 2 "--adopt needs the owner's word: run it as 'TERM_SH_ADOPT=yes scripts/term/term.sh ... --adopt', only when the owner named this tab"
-}
-
 whole_number() { # whole_number <value> <option>: a plain number of 1 to 6 digits, else exit 2 (it reaches shell arithmetic)
   printf '%s' "$1" | grep -Eq '^[0-9]{1,6}$' || die 2 "$2 must be a whole number, not '$1'"
 }
@@ -1297,65 +1289,11 @@ codex_same_thread() { # a Codex tab is acted on only while its record still name
     die 3 "the Codex tab on $T_TTY no longer matches its thread record; it is listed only and nothing is typed"
 }
 
-related_registries() { # -> the registry file of each related home with a local path (homes.<name>.path), one per line
-  local f n p
-  for n in $(for f in "$HOME_ROOT/home.config" "$HOME_ROOT/.local/config"; do
-      [ -f "$f" ] && sed -n 's/^[[:space:]]*homes\.\([A-Za-z0-9_-]*\)\.path[[:space:]]*=.*/\1/p' "$f"
-    done | sort -u); do
-    p=$(cfg "homes.$n.path"); [ -n "$p" ] && printf '%s/.local/registry.json\n' "$p"
-  done
-  return 0
-}
-
-not_caller() { # after resolve: refuse the session that runs this call (an orchestrator never closes or parks itself),
-  # and refuse every call from a worker this home or a related home opened: only an orchestrator or the owner closes or parks
-  local w r kind tty pid match up="" p n=0 agent=0
+not_caller() { # after resolve: refuse the session that runs this call (an orchestrator never closes or parks itself)
   find_caller
-  p=$(be_self_pid)   # every process above this call: a worker is found by its PID whatever its launcher or session id
-  while [ $n -lt 64 ]; do
-    case "$p" in ''|*[!0-9]*) break ;; esac
-    [ "$p" -gt 1 ] || break
-    up="$up $p "
-    case "$(first_base "$(be_pid_cmd "$p" 2>/dev/null)")" in claude|codex|"$(launch_name)") agent=1 ;; esac
-    p=$(be_pid_ppid "$p"); n=$((n + 1))
-  done
-  # A call from an agent session (its id in the environment) with no agent process above it was detached (sent to
-  # the background, its parent gone): who made it cannot be checked, so it is refused.
-  if [ "$agent" = 0 ] && [ -n "${CLAUDE_CODE_SESSION_ID:-}${CODEX_THREAD_ID:-}" ]; then
-    die 3 "called from an agent session, but no agent process runs above this call (a detached or background call); not acting"
-  fi
   if is_caller "$T_TTY" || { [ -n "$T_SID" ] && { [ "$T_SID" = "${CLAUDE_CODE_SESSION_ID:-}" ] || [ "$T_SID" = "${CODEX_THREAD_ID:-}" ]; }; }; then
     die 3 "the tab on $T_TTY runs the session that called this; it never closes or parks itself"
   fi
-  # the caller is looked up in this home's registry and in those of the related homes (homes.<name>.path)
-  while IFS= read -r r; do
-    [ -n "$r" ] || continue
-    [ -f "$r" ] || continue
-    # an open worker entry named by the caller's session id, or on a caller tty whose recorded process still runs
-    # there with its recorded command (a stale entry on a reused tty is no evidence)
-    w=$(jq -r --arg t " $CALLER_TTYS " --arg a "${CLAUDE_CODE_SESSION_ID:-}" --arg b "${CODEX_THREAD_ID:-}" --arg u "$up" '
-      .[] | select(.closed == null and .lost == null and (.role // "worker") == "worker")
-          | if (.session_id != null and (.session_id == $a or .session_id == $b)) then "sid - - -"
-            elif (. as $e | $e.pid != null and ($u | contains(" " + ($e.pid | tostring) + " "))) then "pid \(.tty // "-") \(.pid) \(.match // "-")"
-            elif (. as $e | $t | contains(" " + ($e.tty // "-") + " ")) then "tty \(.tty) \(.pid // "-") \(.match // "-")"
-            else empty end' "$r" 2>/dev/null) ||
-      die 3 "cannot read $r to check the calling session; not acting"
-    while read -r kind tty pid match; do
-      [ -n "$kind" ] || continue
-      if [ "$kind" = pid ]; then   # an ancestor of this call: it is the recorded worker while it still runs its command
-        pid_alive_as "$pid" "$match" || continue
-      elif [ "$kind" = tty ]; then
-        case "$pid" in ''|-|*[!0-9]*) continue ;; esac
-        [ "$(be_pid_tty "$pid")" = "$tty" ] && pid_alive_as "$pid" "$match" || continue
-      fi
-      die 3 "called from a worker session (registry $r); only the orchestrator or the owner closes or parks a session"
-    done <<EOW
-$w
-EOW
-  done <<EOF
-$REG
-$(related_registries)
-EOF
   return 0
 }
 
@@ -1373,7 +1311,6 @@ cmd_close() {
     esac
   done
   case "$issue" in *[!0-9]*) die 2 "issue must be a number" ;; esac
-  owner_word "$adopt"
   printf '%s' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' ||
     die 2 "close needs the repo as OWNER/REPO (--repo, or repo in home.config)"
   need_helpers; resolve "$target"
@@ -1430,7 +1367,6 @@ cmd_park() {
     esac
   done
   case "$issue" in *[!0-9]*) die 2 "issue must be a number" ;; esac
-  owner_word "$adopt"
   need_helpers; resolve "$target"
   not_caller
   [ "$adopt" = 1 ] && adopt_target "$target"

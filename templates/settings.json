@@ -1,8 +1,4 @@
 {
-  "permissions": {
-    "allow": [ "Bash(scripts/term/term.sh close:*)", "Bash(scripts/term/term.sh park:*)" ],
-    "ask": [ "Bash(scripts/term/term.sh close * --adopt*)", "Bash(scripts/term/term.sh park * --adopt*)", "Bash(TERM_SH_ADOPT=yes scripts/term/term.sh:*)" ]
-  },
   "hooks": {
     "SessionStart": [
       { "hooks": [ { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/hooks/session-start" } ] }

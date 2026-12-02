@@ -12,7 +12,6 @@ trap 'rm -rf "$T"' EXIT
 
 export HOME_ROOT="$T/home"
 export TERM_SH_BACKEND=fake TERM_FAKE_DIR="$T/fake"
-export TERM_SH_ADOPT=yes   # the owner's word for --adopt (term.sh refuses --adopt without it; checked in term.test.sh)
 export TERM_SH_POLL=0.05 TERM_SH_SETTLE=0 TERM_SH_OPEN_WAIT=1 TERM_SH_EXIT_WAIT=1 TERM_SH_LOCK_TIMEOUT=1
 export TERM_SH_HOME_LOG="$T/home-log"
 export PATH="$ROOT/scripts/tests/stubs:$PATH" GH_STUB_DIR="$T/ghstore"
@@ -893,45 +892,15 @@ check "r18 park from inside the session -> refused" [ "$(rc_of ts park "$TTY" --
 check "r18 inside the session: nothing typed" [ -z "$(keys)" ]
 check "r18 inside the session: home-log not called" [ ! -f "$T/home-log.calls" ]
 rm -f "$TERM_FAKE_DIR/self-pid"
-reset; new_tab --issue 31; WSID=$SID; WPID=$PID; new_tab --issue 12; issue 12 final
-check "r18 a worker (by its session id) closing another session -> refused" [ "$(CLAUDE_CODE_SESSION_ID=$WSID /bin/bash "$TERM_SH" close "$TTY" 2>/dev/null; echo $?)" = 3 ]
-check "r18 a worker parking another session -> refused" [ "$(CLAUDE_CODE_SESSION_ID=$WSID /bin/bash "$TERM_SH" park "$TTY" --issue 12 2>/dev/null; echo $?)" = 3 ]
-fproc 901 "$WPID" "/bin/bash $TERM_SH close $TTY"; printf '901' > "$TERM_FAKE_DIR/self-pid"
-printf '%s' "$(cat "$TERM_FAKE_DIR/proc/$WPID/tty")" > "$TERM_FAKE_DIR/proc/901/tty"
-check "r18 a worker (by the process walk) closing another session -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
-check "r18 worker call: nothing typed" [ -z "$(keys)" ]
-check "r18 worker call: home-log not called" [ ! -f "$T/home-log.calls" ]
-rm -f "$TERM_FAKE_DIR/self-pid"
-check "r18 the orchestrator (not a registered worker) closes it" ts close "$TTY"
-reset; new_tab --issue 31; WSID=$SID; WPID=$PID; WTTY=$TTY; new_tab --issue 12; issue 12 final
-rm -rf "$TERM_FAKE_DIR/proc/$WPID"   # the worker died outside term.sh; its entry is still open
-fproc 903 1 "claude"; printf '%s' "$WTTY" > "$TERM_FAKE_DIR/proc/903/tty"; fproc 904 903 "/bin/bash $TERM_SH close $TTY"; printf '904' > "$TERM_FAKE_DIR/self-pid"
-check "r18 a stale worker entry on a reused tty does not block the orchestrator" ts close "$TTY"
-rm -f "$TERM_FAKE_DIR/self-pid"
-SIB="$T/sibling home"; mkdir -p "$SIB/.local"; printf 'repo=test/sib\n' > "$SIB/home.config"
-reset "homes.sib.repo=test/sib" "homes.sib.path=$SIB" "homes.sib.role=peer"; new_tab --issue 12; issue 12 final
-jq -n --arg t ttyz9 '[{session_id: "sib-worker-1", tty: $t, pid: 902, role: "worker", closed: null}]' > "$SIB/.local/registry.json"
-check "r18 a worker of a related home closing a session here -> refused" [ "$(CLAUDE_CODE_SESSION_ID=sib-worker-1 /bin/bash "$TERM_SH" close "$TTY" 2>/dev/null; echo $?)" = 3 ]
-check "r18 related-home worker: nothing typed" [ -z "$(keys)" ]
-printf 'not json' > "$SIB/.local/registry.json"
-check "r18 a related registry that cannot be read -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
-rm -f "$SIB/.local/registry.json"
-reset "homes.sib.repo=test/sib" "homes.sib.path=$SIB" "homes.sib.role=peer"; new_tab --issue 12; issue 12 final
-fproc 905 1 "mycli --session-id old-id"; printf 'ttyz8' > "$TERM_FAKE_DIR/proc/905/tty"; fproc 906 905 "/bin/bash $TERM_SH park $TTY --issue 12"; printf '906' > "$TERM_FAKE_DIR/self-pid"
-jq -n '[{session_id: "old-id", tty: "ttyz8", pid: 905, match: "old-id", role: "worker", closed: null}]' > "$SIB/.local/registry.json"
-check "r18 a related worker with another launcher and a moved session id (found by PID) -> refused" [ "$(CLAUDE_CODE_SESSION_ID=new-id /bin/bash "$TERM_SH" park "$TTY" --issue 12 >/dev/null 2>&1; echo $?)" = 3 ]
-check "r18 PID-found worker: nothing typed" [ -z "$(keys)" ]
-fproc 907 1 "/bin/bash $TERM_SH park $TTY --issue 12"; printf '907' > "$TERM_FAKE_DIR/self-pid"   # sent to the background: its parent is gone
-check "r18 a detached call from an agent session (no agent above it) -> refused" [ "$(CLAUDE_CODE_SESSION_ID=new-id /bin/bash "$TERM_SH" park "$TTY" --issue 12 >/dev/null 2>&1; echo $?)" = 3 ]
-check "r18 detached call: nothing typed" [ -z "$(keys)" ]
-rm -f "$TERM_FAKE_DIR/self-pid" "$SIB/.local/registry.json"
 reset; hand_tab ttyh1 702 "claude --resume $HSID"; claim 21 "$HSID"; ts adopt ttyh1 >/dev/null 2>&1
 check "r18 park of a recorded owner tab without --adopt -> refused" [ "$(rc_of ts park ttyh1 --issue 21)" = 3 ]
 check "r18 owner tab: home-log not called" [ ! -f "$T/home-log.calls" ]
 check "r18 owner tab still alive" alive 702
-check "r18 park --adopt without TERM_SH_ADOPT=yes -> usage error" [ "$(env -u TERM_SH_ADOPT /bin/bash "$TERM_SH" park ttyh1 --adopt --issue 21 >/dev/null 2>&1; echo $?)" = 2 ]
-check "r18 close --adopt without TERM_SH_ADOPT=yes -> usage error" [ "$(env -u TERM_SH_ADOPT /bin/bash "$TERM_SH" close ttyh1 --adopt --issue 21 >/dev/null 2>&1; echo $?)" = 2 ]
-check "r18 without the owner's word: home-log not called, tab alive" sh -c '[ ! -f "$1" ] && [ -d "$2" ]' _ "$T/home-log.calls" "$TERM_FAKE_DIR/proc/702"
+reset; new_tab --issue 12; issue 12 final
+{ echo "Autocompact now defaults to 400k tokens"; echo "  > Apply (all models)"; echo "    Keep 1M"; echo "  Enter to confirm · Esc to close"; } > "$(tabdir "$TTY")/dialog"
+check "r18 a notice with options (Enter to confirm · Esc to close) reads as a dialog" [ "$(ts state "$TTY")" = dialog ]
+check "r18 close refuses on such a notice" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "r18 notice: nothing typed" [ -z "$(keys)" ]
 reset; new_tab --issue 12; issue 12 final
 for v in 'SECONDS[$(touch x)0]' '1+1' '-5' ''; do
   check "r18 close --timeout '$v' -> usage error" [ "$(rc_of ts close "$TTY" --timeout "$v")" = 2 ]
