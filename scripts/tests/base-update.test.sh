@@ -148,11 +148,12 @@ git -C "$B" add -A; git -C "$B" commit -q -m "release 1.3.1"; git -C "$B" tag -a
 printf 'ONE\ntwo\nthree\nfour\nfive\n' > "$B/templates/multi"; claude "base rules three" > "$B/CLAUDE.md"; printf '1.3.2\n' > "$B/VERSION"
 git -C "$B" add -A; git -C "$B" commit -q -m "release 1.3.2"; git -C "$B" tag -a v1.3.2 -m v1.3.2
 H="$T/merged"; mkhome "$H" v1.3.1
-printf 'on: push # mine\n' > "$H/.github/workflows/w.yml"; printf 'one\ntwo\nthree\nfour\nfive, mine\n' > "$H/templates/multi"; printf '{"hooks":2, "mine":1}\n' > "$H/templates/settings.json"; printf 'new in 1.1, mine\n' > "$H/scripts/new-thing"
+printf 'on: push # mine\n' > "$H/.github/workflows/w.yml"; printf 'one\ntwo\nthree\nfour\nfive, mine\n' > "$H/templates/multi"; printf '{"hooks":2, "mine":1}\n' > "$H/templates/settings.json"; printf 'skill v1.3, mine\n' > "$H/.claude/skills/task/SKILL.md"; printf 'new in 1.1, mine\n' > "$H/scripts/new-thing"
 git -C "$H" commit -q -am "edit base files"
 run bash "$H/scripts/base-update" 1.3.2
 [ "$RC" = 4 ] && [ "$(git -C "$H" show HEAD:templates/multi | tr '\n' ' ')" = "ONE two three four five, mine " ] && ok || bad "merged: both changes kept in the commit"
-[ "$(git -C "$H" show HEAD:templates/settings.json)" = '{"hooks":2, "mine":1}' ] && ok || bad "merged: an edit to a text file the release does not touch is kept"
+[ "$(git -C "$H" show HEAD:.claude/skills/task/SKILL.md)" = 'skill v1.3, mine' ] && ok || bad "merged: an edit to a text file the release does not touch is kept"
+[ "$(cat "$H/templates/settings.json")" = '{"hooks":2}' ] && grep -q mine "$H/.local/base-update/review-v1.3.2/templates/settings.json" && ok || bad "merged: an edit to the hook template is held"
 [ "$(git -C "$H" show HEAD:scripts/new-thing)" = "new in 1.1" ] && [ "$(cat "$H/scripts/new-thing")" = "new in 1.1" ] && [ "$(cat "$H/.local/base-update/review-v1.3.2/scripts/new-thing")" = "new in 1.1, mine" ] && has "HELD" && ok || bad "merged: a clean edit to a script is held, not kept"
 [ "$(cat "$H/.github/workflows/w.yml")" = "on: push" ] && grep -q mine "$H/.local/base-update/review-v1.3.2/.github/workflows/w.yml" && ok || bad "merged: a clean edit to a CI workflow is held"
 [ -z "$(git -C "$H" status --porcelain --untracked-files=no)" ] && [ "$(ver "$H")" = 1.3.2 ] && ok || bad "merged: nothing is left uncommitted"
