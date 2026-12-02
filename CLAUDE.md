@@ -30,7 +30,7 @@
 19. [rec: tab-names] Each time you name a session id or a tty to the owner, write the tab's name next to it (the tab title the owner sees: `title` in `scripts/term/term.sh survey --json`), so the owner finds the tab at once. Rule 18 still keeps tty numbers out of the final message.
 
 ## Recommendations
-A rule or step marked `[rec: <id>]` is a recommendation, not a hard rule (the list: `recommendations.md`). It applies while on: `rec.<id>=on|off` in `.local/config` or `home.config`; an unset key follows `rec.default` (unset: on). The session-start report names the ones that are off.
+Text marked `[rec: <id>]` is a recommendation, not a hard rule (the list: `recommendations.md`); the mark covers the rest of its rule, bullet or line, or up to `[/rec]`. It applies while on: `rec.<id>=on|off` in `.local/config` or `home.config`; an unset key follows `rec.default` (unset: on). The session-start report names the ones that are off.
 
 ## Where things live
 | What | Where |

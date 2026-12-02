@@ -1,6 +1,6 @@
 # Recommendations
 
-Habits of work that the base offers but does not force. Each one is marked `[rec: <id>]` where it is written (the `CLAUDE.md` base block, the skills, the worker brief). A marked rule or step applies only while its recommendation is on.
+Habits of work that the base offers but does not force. Each one is marked `[rec: <id>]` where it is written (the `CLAUDE.md` base block, the skills, the worker brief). The mark covers the text after it to the end of its rule, bullet or line, or up to a closing `[/rec]`; that text applies only while its recommendation is on. A hard rule never sits inside a mark.
 
 - On or off: `rec.<id>=on|off` in `.local/config` (this machine) or `home.config` (the home). A key that is not set follows `rec.default`; when `rec.default` is not set either, the recommendation is on. So a home made before recommendations existed keeps working as before.
 - A new home: the `configure` skill shows each recommendation below with its line and turns on only the ones the person picks (it writes `rec.default=off` and `rec.<id>=on` for each pick).
