@@ -11,13 +11,16 @@
 # to base-owned files are then merged back (three-way: the release you were on, the new release, your
 # file): a clean merge is kept in the commit; on a conflict the commit holds the release's file and your
 # working tree holds the merge with conflict markers, left for you (or the base-update skill) to resolve.
+# An edit to a guard or commit-hook file (scripts/hooks/, scripts/checks/, scripts/lib/, .githooks/,
+# .codex/hooks.json, this script) is never kept unreviewed: even a clean merge is held like a conflict.
+# The update commit runs no commit hook.
 # A copy of every edit is saved first to .local/base-update/<from>-to-<to>-<time>.patch; files you added
 # inside a base folder stay and are listed. It makes one commit and never pushes.
 # A rollback is one new commit made the same way (no reset, no revert), so it is safe after a push.
 # --dry-run does all of it in a temporary worktree, prints what would change and removes it; like
 # --check, it only fetches the release tags (and adds the base remote when missing).
 # Exit: 0 done or nothing to do, 1 refused (nothing changed), 2 usage, 3 the base cannot be reached,
-# 4 committed, but conflicts wait in the working tree (listed).
+# 4 committed, but conflicts or held guard edits wait in the working tree (listed).
 set -u
 if [ "${BASE_UPDATE_COPY:-}" != 1 ]; then # run from a copy: an update replaces this very file
   c=$(mktemp "${TMPDIR:-/tmp}/base-update.XXXXXX") || exit 1
@@ -108,6 +111,9 @@ markers_ok() { # markers_ok <file>: one BASE:BEGIN, one BASE:END, one BUFFER 4/4
   awk '/^<!-- BASE:BEGIN/ { b++; if (!bl) bl = NR } /^<!-- BASE:END/ { e++; el = NR } /^<!-- BUFFER 4\/4/ { f++; fl = NR }
        END { exit !(b == 1 && e == 1 && f == 1 && bl < el && el < fl) }' "$1"
 }
+is_guard() { # a file that guards the home or runs on a commit: an edit to it is never kept unreviewed
+  printf '%s\n' "$1" | grep -qE '^(scripts/hooks/|scripts/checks/|scripts/lib/|\.githooks/|\.codex/hooks\.json$|scripts/base-update$)'
+}
 mode_of() { R ls-tree "$1" -- "$2" 2>/dev/null | awk '{ print $1; exit }'; }
 merge3() { # merge3 <old blob> <new blob> <home blob> <out file> <from> <to>: 0 clean, 1 conflicts, 2 cannot merge
   local d; d=$(mktemp -d "$T/m3.XXXXXX") || return 2
@@ -180,7 +186,7 @@ apply() {
   # cleanly and committed; conflict: the release's file is committed and the merged file, with
   # conflict markers, is left in the working tree; dropped: no merge possible (the release removes
   # the file, the old base had no such file, a binary file or a link). The patch keeps every edit.
-  : > "$T/kept"; : > "$T/conflict"; : > "$T/dropped"; mkdir -p "$T/merged"
+  : > "$T/kept"; : > "$T/conflict"; : > "$T/held"; : > "$T/dropped"; mkdir -p "$T/merged"
   while IFS= read -r f; do
     o=$(blob "$old" "$f"); n=$(blob "$new" "$f"); p=$(blob "$pre" "$f")
     if [ -z "$o" ] || [ -z "$n" ] || [ -z "$p" ] || [ "$(mode_of "$new" "$f")" = 120000 ] || [ "$(mode_of "$pre" "$f")" = 120000 ]; then
@@ -188,7 +194,7 @@ apply() {
     fi
     merge3 "$o" "$n" "$p" "$T/merged/$f" "$from" "$to"
     case $? in
-      0) printf '%s\n' "$f" >> "$T/kept" ;;
+      0) if is_guard "$f"; then printf '%s\n' "$f" >> "$T/held"; else printf '%s\n' "$f" >> "$T/kept"; fi ;;
       1) printf '%s\n' "$f" >> "$T/conflict" ;;
       *) printf '%s\n' "$f" >> "$T/dropped" ;;
     esac
@@ -237,7 +243,8 @@ apply() {
   fi
   NOCHANGE=0
   printf '%s\n\n%s\n' "$subject" "$trailer" > "$T/msg"
-  if ! G commit -q -F "$T/msg" > "$T/commit.out" 2>&1; then
+  # No commit hook runs here: nothing of the home executes during an update (run scripts/checks/run after it).
+  if ! G -c core.hooksPath=/dev/null commit -q -F "$T/msg" > "$T/commit.out" 2>&1; then
     cat "$T/commit.out" >&2
     G merge --abort >/dev/null 2>&1 || G reset -q --hard "$pre"
     die 1 "the commit failed (see above); nothing changed"
@@ -248,6 +255,7 @@ apply() {
     if [ "$f" = "CLAUDE.md (base block)" ]; then { cat "$T/b.merged"; G show HEAD:CLAUDE.md | home_of; } > "$W/CLAUDE.md"
     else cp "$T/merged/$f" "$W/$f"; fi
   done < "$T/conflict"
+  while IFS= read -r f; do cp "$T/merged/$f" "$W/$f"; done < "$T/held"   # clean, but held for review
   SETTINGS_CHANGED=0
   [ "$(blob "$pre" templates/settings.json)" != "$(blob "$new" templates/settings.json)" ] && SETTINGS_CHANGED=1
   return 0
@@ -274,6 +282,12 @@ report() { # report <from> <to> <patch name>
       sed 's/^/  /' "$T/conflict"
       [ "$DRY" = 1 ] || say "resolve each file (keep both changes where they fit), then commit it; to drop your edit instead: git checkout HEAD -- <file>. The base-update skill does this and asks the owner about a hard conflict."
     fi
+    if [ -s "$T/held" ]; then
+      if [ "$DRY" = 1 ]; then say "your edits to these guard files would merge cleanly but are held for review (a guard or a commit hook is never changed unreviewed):"
+      else say "HELD: your edits to these guard files merge cleanly, but a guard or a commit hook is never changed unreviewed. The commit holds $to's file; your working tree holds the clean merge, not committed:"; fi
+      sed 's/^/  /' "$T/held"
+      [ "$DRY" = 1 ] || say "the owner reviews each one: commit it to keep the edit, or git checkout HEAD -- <file> to take the release."
+    fi
     if [ -s "$T/dropped" ]; then
       [ "$DRY" = 1 ] && say "your edits to these base-owned files could not be merged (the release removes the file, this home deleted it or had it before the release added it, or it is a binary file or a link); they would take $to as it is:" \
         || say "your edits to these base-owned files could not be merged (the release removes the file, this home deleted it or had it before the release added it, or it is a binary file or a link); they took $to as it is, and the copy above holds the edits:"
@@ -286,7 +300,7 @@ report() { # report <from> <to> <patch name>
     sed 's/^/  /' "$T/own"
   fi
   [ "${SETTINGS_CHANGED:-0}" = 1 ] && say "templates/settings.json changed: apply its changed hook lines to .claude/settings.json by hand (keep enabledPlugins)"
-  if [ "$DRY" = 0 ] && [ -s "$T/conflict" ]; then say "resolve and commit the conflicts first, then push: git push. To undo: git checkout HEAD -- <the conflict files>, then scripts/base-update --rollback"
+  if [ "$DRY" = 0 ] && { [ -s "$T/conflict" ] || [ -s "$T/held" ]; }; then say "resolve and commit the conflicts and held files first, then push: git push. To undo: git checkout HEAD -- <the conflict files>, then scripts/base-update --rollback"
   else [ "$DRY" = 1 ] || say "push when you are happy with it: git push. To undo: scripts/base-update --rollback"; fi
 }
 
@@ -366,7 +380,7 @@ if [ "$MODE" = rollback ]; then
   [ "$DRY" = 1 ] && mkwt
   apply "$CURC" "$PREVC" "$CUR" "$PREV" "base-update: rollback $CUR -> $PREV" "Base-Rollback: $CUR -> $PREV"
   report "$CUR" "$PREV" "rollback-$CUR-to-$PREV-$(date -u +%Y%m%dT%H%M%SZ)"
-  [ "$DRY" = 0 ] && [ -s "$T/conflict" ] && exit 4
+  [ "$DRY" = 0 ] && { [ -s "$T/conflict" ] || [ -s "$T/held" ]; } && exit 4
   exit 0
 fi
 
@@ -399,5 +413,5 @@ fi
 [ "$DRY" = 1 ] && mkwt
 apply "$OLDC" "$TOC" "$FROM" "$TO" "base-update: $FROM -> $TO" "Base-Update: $FROM -> $TO"
 report "$FROM" "$TO" "$FROM-to-$TO-$(date -u +%Y%m%dT%H%M%SZ)"
-[ "$DRY" = 0 ] && [ -s "$T/conflict" ] && exit 4
+[ "$DRY" = 0 ] && { [ -s "$T/conflict" ] || [ -s "$T/held" ]; } && exit 4
 exit 0

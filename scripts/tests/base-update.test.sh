@@ -127,6 +127,18 @@ run bash "$H/scripts/base-update" --dry-run
 [ "$RC" = 0 ] && has "would conflict" && has "scripts/tool" && [ "$(git -C "$H" rev-parse HEAD)" = "$head" ] && [ -z "$(git -C "$H" status --porcelain --untracked-files=no)" ] \
   && ok || bad "edited: a dry run names the conflict and changes nothing"
 
+# 3b2. A clean edit to a guard file is held, not kept; no commit hook of the home runs during the update.
+H="$T/guard"; mkhome "$H" v1.0.0
+printf '# my guard tweak\n' >> "$H/scripts/lib/config"; mkdir -p "$H/tools/hooks"
+printf '#!/bin/sh\ntouch "%s/hook-ran"\n' "$T" > "$H/tools/hooks/pre-commit"; chmod +x "$H/tools/hooks/pre-commit"
+git -C "$H" add -A; git -C "$H" commit -q -m "guard tweak"; git -C "$H" config core.hooksPath tools/hooks; rm -f "$T/hook-ran"
+run bash "$H/scripts/base-update"
+[ "$RC" = 4 ] && has "HELD" && has "scripts/lib/config" && ok || bad "guard: a clean guard edit is held, exit 4"
+[ "$(git -C "$H" show HEAD:scripts/lib/config)" = "$(git -C "$H" show v1.3.0:scripts/lib/config)" ] && grep -q 'my guard tweak' "$H/scripts/lib/config" && ! grep -q '^<<<<<<<' "$H/scripts/lib/config" \
+  && ok || bad "guard: the commit holds the release, the working tree the clean merge"
+[ ! -e "$T/hook-ran" ] && ok || bad "guard: no commit hook runs during the update"
+git -C "$H" config --unset core.hooksPath
+
 # 3c. Edits that merge cleanly are kept: a file the release does not touch, and other lines of a file it changes.
 printf 'one\ntwo\nthree\nfour\nfive\n' > "$B/scripts/multi"; printf '1.3.1\n' > "$B/VERSION"
 git -C "$B" add -A; git -C "$B" commit -q -m "release 1.3.1"; git -C "$B" tag -a v1.3.1 -m v1.3.1
