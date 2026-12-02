@@ -11,8 +11,8 @@
 # to base-owned files are then merged back (three-way: the release you were on, the new release, your
 # file): a clean merge is kept in the commit; on a conflict the commit holds the release's file and your
 # working tree holds the merge with conflict markers, left for you (or the base-update skill) to resolve.
-# An edit to a guard or commit-hook file (scripts/hooks/, scripts/checks/, scripts/lib/, .githooks/,
-# .codex/hooks.json, this script) is never kept unreviewed: even a clean merge is held like a conflict.
+# An edit to code (anything under scripts/ or .githooks/, .codex/hooks.json, any executable file) is
+# never kept unreviewed: even a clean merge is held like a conflict. Text (skills, templates, rules) is kept.
 # The update commit runs no commit hook.
 # A copy of every edit is saved first to .local/base-update/<from>-to-<to>-<time>.patch; files you added
 # inside a base folder stay and are listed. It makes one commit and never pushes.
@@ -111,8 +111,9 @@ markers_ok() { # markers_ok <file>: one BASE:BEGIN, one BASE:END, one BUFFER 4/4
   awk '/^<!-- BASE:BEGIN/ { b++; if (!bl) bl = NR } /^<!-- BASE:END/ { e++; el = NR } /^<!-- BUFFER 4\/4/ { f++; fl = NR }
        END { exit !(b == 1 && e == 1 && f == 1 && bl < el && el < fl) }' "$1"
 }
-is_guard() { # a file that guards the home or runs on a commit: an edit to it is never kept unreviewed
-  printf '%s\n' "$1" | grep -qE '^(scripts/hooks/|scripts/checks/|scripts/lib/|\.githooks/|\.codex/hooks\.json$|scripts/base-update$)'
+is_guard() { # code: an edit to it is never kept unreviewed (any script, hook or executable file)
+  printf '%s\n' "$1" | grep -qE '^(scripts/|\.githooks/|\.codex/hooks\.json$)' && return 0
+  [ "$(mode_of "$new" "$1")" = 100755 ] || [ "$(mode_of "$pre" "$1")" = 100755 ]
 }
 mode_of() { R ls-tree "$1" -- "$2" 2>/dev/null | awk '{ print $1; exit }'; }
 merge3() { # merge3 <old blob> <new blob> <home blob> <out file> <from> <to>: 0 clean, 1 conflicts, 2 cannot merge
@@ -283,8 +284,8 @@ report() { # report <from> <to> <patch name>
       [ "$DRY" = 1 ] || say "resolve each file (keep both changes where they fit), then commit it; to drop your edit instead: git checkout HEAD -- <file>. The base-update skill does this and asks the owner about a hard conflict."
     fi
     if [ -s "$T/held" ]; then
-      if [ "$DRY" = 1 ]; then say "your edits to these guard files would merge cleanly but are held for review (a guard or a commit hook is never changed unreviewed):"
-      else say "HELD: your edits to these guard files merge cleanly, but a guard or a commit hook is never changed unreviewed. The commit holds $to's file; your working tree holds the clean merge, not committed:"; fi
+      if [ "$DRY" = 1 ]; then say "your edits to these code files would merge cleanly but are held for review (code is never changed unreviewed):"
+      else say "HELD: your edits to these code files merge cleanly, but code (a script, a hook, an executable file) is never changed unreviewed. The commit holds $to's file; your working tree holds the clean merge, not committed:"; fi
       sed 's/^/  /' "$T/held"
       [ "$DRY" = 1 ] || say "the owner reviews each one: commit it to keep the edit, or git checkout HEAD -- <file> to take the release."
     fi

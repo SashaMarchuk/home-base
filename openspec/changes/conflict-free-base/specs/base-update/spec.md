@@ -1,11 +1,15 @@
 ## ADDED Requirements
 
 ### Requirement: HOME-499 The home's edits are merged into the release
-For each base-owned file (and the base block of `CLAUDE.md`) whose content differs from both the release the home is on and the target release, `scripts/base-update` SHALL merge the home's edit into the target release's content (three-way, the old release as the base). A clean merge SHALL be committed with the release and listed. On a conflict the commit SHALL hold the release's file, the working tree SHALL hold the merge with markers naming the release, the old release and this home, the files SHALL be listed and the command SHALL exit 4. An edit to a guard or commit-hook file (`scripts/hooks/`, `scripts/checks/`, `scripts/lib/`, `.githooks/`, `.codex/hooks.json`, `scripts/base-update`) SHALL be held like a conflict even when it merges cleanly (the commit holds the release, the working tree the merge, exit 4), and the update commit SHALL run no commit hook. A file the merge cannot take (removed by the release, new in it, binary or a link) SHALL take the release and be listed. A copy of every edit SHALL be saved as before. `--dry-run` SHALL name what would be kept and what would conflict and change nothing; a rollback SHALL merge the same way.
+For each base-owned file (and the base block of `CLAUDE.md`) whose content differs from both the release the home is on and the target release, `scripts/base-update` SHALL merge the home's edit into the target release's content (three-way, the old release as the base). A clean merge SHALL be committed with the release and listed. On a conflict the commit SHALL hold the release's file, the working tree SHALL hold the merge with markers naming the release, the old release and this home, the files SHALL be listed and the command SHALL exit 4. An edit to code (anything under `scripts/` or `.githooks/`, `.codex/hooks.json`, any executable file) SHALL be held like a conflict even when it merges cleanly (the commit holds the release, the working tree the merge, exit 4), and the update commit SHALL run no commit hook. A file the merge cannot take (removed by the release, new in it, binary or a link) SHALL take the release and be listed. A copy of every edit SHALL be saved as before. `--dry-run` SHALL name what would be kept and what would conflict and change nothing; a rollback SHALL merge the same way.
 
 #### Scenario: An edit the release does not touch
-- **WHEN** a home edited `scripts/new-thing` and the release did not change it
+- **WHEN** a home edited `templates/settings.json` and the release did not change it
 - **THEN** the update keeps the edit in its commit and exits 0
+
+#### Scenario: A clean edit to a script
+- **WHEN** a home edited `scripts/new-thing` and the edit merges cleanly
+- **THEN** the commit holds the release's file, the working tree holds the merge, it is listed under `HELD` and the exit is 4
 
 #### Scenario: A conflict
 - **WHEN** the home and the release changed the same lines of `scripts/tool`
