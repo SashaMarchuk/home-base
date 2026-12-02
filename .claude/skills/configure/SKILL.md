@@ -24,7 +24,7 @@ One command each, never joined, awaited in turn:
 Asked about Codex: "Yes: nothing has to be added to the home. Open the same repository with Codex (the app or command line, which must be installed where you use it) and it reads the same rules file and skills." On a computer where `command -v codex` finds nothing, add "Codex is not installed on this computer yet"; in a cloud session never imply it is present.
 
 ## Questions
-Plain everyday words in the person's language, never a key name or labels, hooks, plugins, dreams, proactivity, limits, config, MCP, worker, orchestrator. Round one: the first four rows; round two: the rest. A round is one numbered free-text list, each recommendation inside its question ("... (recommended: English)"); options only for a single-question round. Examples only for the purpose, from the person's own words; no board product they did not name.
+Plain everyday words in the person's language, never a key name or labels, hooks, plugins, dreams, proactivity, limits, config, MCP, worker, orchestrator. Round one: the first four rows; round two: the rest; round three: the habits. A round is one numbered free-text list, each recommendation inside its question ("... (recommended: English)"); options only for a single-question round. Examples only for the purpose, from the person's own words; no board product they did not name.
 
 | Ask (plain words) | Key | How |
 |---|---|---|
@@ -35,6 +35,8 @@ Plain everyday words in the person's language, never a key name or labels, hooks
 | "What should the GitHub repository for this home be called, and does it already exist?" | `repo` | Recommend `<login>/<word>-home`, `<word>` one word from the purpose (none fits: `my`); before asking, `gh api repos/<login>/<word>-home --jq .full_name`, alone: found, add "which already exists on your account", else "I will tell you how to create it if it does not exist". No login: none. Never the base. Note whether it exists or you should create it; silence means not created. |
 | "Which language should the files be written in?" | `lang.files` | Recommend English. A two-letter code (`en`, `es`). |
 | "Do you use a team board for tasks? Which one?" | `tracker.board` | Recommend "No board (recommended for one person)". `none` or the board's name, lower case. |
+
+**Round three, the habits** (`rec.on`): "These are working habits the assistant can follow here. Which ones do you want? Pick by number; none is fine." Then one numbered line per entry of `recommendations.md`, in its order: what it does, in one plain sentence of the person's language, from the entry's own words (no id, no file or section names). No recommendation among them; never pick for the person. Write `rec.on=<id>` for each pick (`rec.on=all` for all of them); none picked writes no `rec.on` line, and every habit stays off.
 
 `home.domain`, `home.boundary` and `home.rules` are written in the file language, translated faithfully (nothing added or dropped); only names keep the person's own words.
 
@@ -56,6 +58,7 @@ Once every asked key is answered; the person's language, plain words, no key or 
   - "Language: <files language> for files, <their language> with you"
   - On a computer: "When a task needs its own window, the assistant opens a new terminal tab for it" when on, "The assistant does not open terminal tabs for you" when off.
   - A board: "Team board: <name>; the assistant reads it and asks before changing anything there".
+  - "Habits on: <the picked ones, in plain words>" or "No extra working habits are on".
   - Then: "Everything else is off or manual until you ask: no usage limits, no work on its own, no nightly review of past work, no add-ons, one account. To change any of it, just tell the assistant."
 - **When needed**:
   - Exit 4: only the cause, once, never its fix, another cause or that the tags exist: `gh api user` could not connect: "I could not reach GitHub from this session, so the repository is not created and the status tags are not added yet"; "was not found", or the person said it does not exist (their word wins): "the repository does not exist yet"; "no permission": "the status tags are not added yet: this GitHub login may not manage them in `<repo>`"; else what GitHub refused.

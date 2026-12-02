@@ -49,6 +49,11 @@ homes.allotment.topics=allotment,seedlings,watering rota
 # ---------- behaviour ----------
 # park | continue: what a worker does with a question while the owner is away.
 questions.worker_away=park
+# Recommendations the person picked (recommendations.md): repeatable, one id per line, or all.
+# None picked: every recommendation is off (rec.default=off). rec.default=on turns on every one
+# without its own line, new ones of later releases too.
+rec.on=short-final
+rec.on=no-estimates
 # ask | auto: whether the orchestrator closes a finished session's tab on the owner's word or by itself.
 term.close_finished=ask
 # REQUIRED. none | soft | hard

@@ -46,6 +46,10 @@ jobs:
         run: scripts/checks/run
       - name: Tests
         run: scripts/tests/run.sh
+      - name: Release notes and the assembler
+        run: |
+          release/assemble.test.sh
+          if ls release/notes/*.md | grep -vq '/README.md$'; then release/assemble --dry-run; fi
       - name: Home checks stay silent here
         run: |
           test ! -f home.config

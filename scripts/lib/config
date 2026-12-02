@@ -57,6 +57,14 @@ cfg_all() { # cfg_all <key> -> every value of a repeatable key, from both files
 
 cfg_has_home() { [ -f "$HOME_ROOT/home.config" ]; }
 
+rec_ids() { # every recommendation id listed in recommendations.md, in its order
+  sed -n 's/^- `\([a-z0-9-]*\)`: .*/\1/p' "$HOME_ROOT/recommendations.md" 2>/dev/null
+}
+rec_on() { # rec_on <id>: true while that recommendation is on (rec.<id>, else rec.default, else on)
+  local v; v=$(cfg "rec.$1"); [ -n "$v" ] || v=$(cfg rec.default on)
+  [ "$v" != off ]
+}
+
 cfg_gh_dir=$(cfg gh.config_dir)
 if [ -n "$cfg_gh_dir" ]; then
   export GH_CONFIG_DIR="$cfg_gh_dir"

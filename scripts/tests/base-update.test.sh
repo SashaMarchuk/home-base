@@ -95,22 +95,54 @@ run bash "$H/scripts/base-update" 1.3.0
 same "$H" "$before" wiki tools .claude/skills/mine home.config .gitignore && ok || bad "custom: own files unchanged"
 grep -q 'second rule' "$H/CLAUDE.md" && ! has "saved in" && ok || bad "custom: home section kept, nothing saved"
 
-# 3. A base-owned file edited in the home: edit saved as a patch, base applied, place named.
+# 3. A base-owned file edited in the home, where the release changed the same lines: a conflict.
+# The commit holds the release; the working tree holds the merge with markers; a copy of the edits is saved.
 H="$T/edited"; mkhome "$H" v1.0.0
 printf 'echo my tweak\n' >> "$H/scripts/tool"; printf 'mine in base folder\n' > "$H/scripts/my-own"
 sed -i.bak 's/base rules one/base rules one, changed by me/' "$H/CLAUDE.md" && rm "$H/CLAUDE.md.bak"
 git -C "$H" add -A; git -C "$H" commit -q -m "edit base files"
 run bash "$H/scripts/base-update"
 p=$(ls "$H"/.local/base-update/*.patch 2>/dev/null | head -1)
-[ "$RC" = 0 ] && [ -n "$p" ] && grep -q 'echo my tweak' "$p" && grep -q 'changed by me' "$p" && ok || bad "edited: edits saved in a patch"
-same "$H" v1.3.0 scripts/tool && ! grep -q 'changed by me' "$H/CLAUDE.md" && ok || bad "edited: base content applied"
-has "home section of CLAUDE.md" && has "tools/" && ok || bad "edited: says where the text belongs"
+[ "$RC" = 4 ] && [ -n "$p" ] && grep -q 'echo my tweak' "$p" && grep -q 'changed by me' "$p" && ok || bad "edited: exit 4 and a copy of the edits saved"
+[ "$(git -C "$H" show HEAD:scripts/tool)" = "$(git -C "$H" show v1.3.0:scripts/tool)" ] && ! git -C "$H" show HEAD:CLAUDE.md | grep -q 'changed by me' \
+  && [ "$(ver "$H")" = 1.3.0 ] && ok || bad "edited: the commit holds the release"
+grep -q '^<<<<<<< release v1.3.0' "$H/scripts/tool" && grep -q '^||||||| base v1.0.0' "$H/scripts/tool" && grep -q 'echo my tweak' "$H/scripts/tool" \
+  && grep -q '^>>>>>>> this home' "$H/scripts/tool" && ok || bad "edited: the working tree holds the merge with markers"
+grep -q 'changed by me' "$H/CLAUDE.md" && grep -q 'base rules two' "$H/CLAUDE.md" && grep -q 'my own rule' "$H/CLAUDE.md" && ok || bad "edited: CLAUDE.md block conflict in the working tree, home section kept"
+[ "$(git -C "$H" status --porcelain --untracked-files=no | sort | tr '\n' ' ')" = " M CLAUDE.md  M scripts/tool " ] && ok || bad "edited: only the conflict files are left uncommitted"
+has "CONFLICT" && has "scripts/tool" && has "CLAUDE.md (base block)" && has "home section of CLAUDE.md" && ok || bad "edited: conflicts listed, places named"
 [ -f "$H/scripts/my-own" ] && has "scripts/my-own" && ok || bad "edited: own file in a base folder kept and listed"
 grep -q 'scripts/new-thing' "$p" && bad "edited: untouched base files must not be in the patch" || ok
-( cd "$H" && git stash -q -u 2>/dev/null; git checkout -q v1.0.0 -- scripts/tool CLAUDE.md && git apply --check "$p" ) && ok || bad "edited: the whole patch applies to the old release"
 git -C "$H" checkout -q HEAD -- scripts/tool CLAUDE.md
-git -C "$H" checkout -q v1.0.0 -- scripts/tool 2>/dev/null; git -C "$H" apply --include='scripts/*' "$p" 2>/dev/null && grep -q 'echo my tweak' "$H/scripts/tool" && ok || bad "edited: the patch applies to the old release"
-git -C "$H" checkout -q HEAD -- scripts/tool
+( cd "$H" && git checkout -q v1.0.0 -- scripts/tool CLAUDE.md && git apply --check "$p" ) && ok || bad "edited: the whole patch applies to the old release"
+git -C "$H" checkout -q HEAD -- scripts/tool CLAUDE.md
+run bash "$H/scripts/base-update" --rollback
+[ "$RC" = 0 ] && ok || bad "edited: after the conflicts are dropped, a rollback runs"
+
+# 3a. A dry run names the conflict and changes nothing.
+H="$T/edited-dry"; mkhome "$H" v1.0.0
+printf 'echo my tweak\n' >> "$H/scripts/tool"; git -C "$H" commit -q -am tweak
+head=$(git -C "$H" rev-parse HEAD)
+run bash "$H/scripts/base-update" --dry-run
+[ "$RC" = 0 ] && has "would conflict" && has "scripts/tool" && [ "$(git -C "$H" rev-parse HEAD)" = "$head" ] && [ -z "$(git -C "$H" status --porcelain --untracked-files=no)" ] \
+  && ok || bad "edited: a dry run names the conflict and changes nothing"
+
+# 3c. Edits that merge cleanly are kept: a file the release does not touch, and other lines of a file it changes.
+printf 'one\ntwo\nthree\nfour\nfive\n' > "$B/scripts/multi"; printf '1.3.1\n' > "$B/VERSION"
+git -C "$B" add -A; git -C "$B" commit -q -m "release 1.3.1"; git -C "$B" tag -a v1.3.1 -m v1.3.1
+printf 'ONE\ntwo\nthree\nfour\nfive\n' > "$B/scripts/multi"; claude "base rules three" > "$B/CLAUDE.md"; printf '1.3.2\n' > "$B/VERSION"
+git -C "$B" add -A; git -C "$B" commit -q -m "release 1.3.2"; git -C "$B" tag -a v1.3.2 -m v1.3.2
+H="$T/merged"; mkhome "$H" v1.3.1
+printf 'one\ntwo\nthree\nfour\nfive, mine\n' > "$H/scripts/multi"; printf 'new in 1.1, mine\n' > "$H/scripts/new-thing"
+git -C "$H" commit -q -am "edit base files"
+run bash "$H/scripts/base-update" 1.3.2
+[ "$RC" = 0 ] && [ "$(git -C "$H" show HEAD:scripts/multi | tr '\n' ' ')" = "ONE two three four five, mine " ] && ok || bad "merged: both changes kept in the commit"
+[ "$(git -C "$H" show HEAD:scripts/new-thing)" = "new in 1.1, mine" ] && ok || bad "merged: an edit to a file the release does not touch is kept"
+[ -z "$(git -C "$H" status --porcelain --untracked-files=no)" ] && [ "$(ver "$H")" = 1.3.2 ] && ok || bad "merged: one clean commit"
+has "merged into v1.3.2 and kept" && ! has "CONFLICT" && ok || bad "merged: kept edits listed"
+git -C "$H" show HEAD:CLAUDE.md | grep -q 'base rules three' && ok || bad "merged: the base block takes the release"
+[ -x "$H/scripts/multi" ] || [ ! -x "$B/scripts/multi" ] && ok || bad "merged: the file mode is kept"
+git -C "$B" tag -d v1.3.1 v1.3.2 >/dev/null; git -C "$B" reset -q --hard HEAD~2
 
 # 3b. The home's own files on base-only paths (README.md, openspec/) stay.
 H="$T/ownreadme"; mkhome "$H" v1.0.0

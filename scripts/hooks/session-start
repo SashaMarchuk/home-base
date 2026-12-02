@@ -55,6 +55,8 @@ i=0; while kill -0 "$sp" 2>/dev/null && [ $i -lt 40 ]; do sleep 1; i=$((i + 1));
 if kill -0 "$sp" 2>/dev/null; then kill "$sp" 2>/dev/null; echo "sweep: timed out (run scripts/home-sweep)"; fi
 # base-ahead and drift lines always show; up to 12 other findings follow.
 [ -s .local/sweep.out ] && { echo "Sweep:"; grep -E '^SWEEP (base-ahead|drift) ' .local/sweep.out; grep -vE '^SWEEP (base-ahead|drift) ' .local/sweep.out | sed -n '1,12p'; }
+off=""; for r in $(rec_ids); do rec_on "$r" || off="$off${off:+, }$r"; done
+[ -n "$off" ] && echo "recommendations off here (skip the rules and steps marked [rec: <id>] for them): $off"
 verdict=$("$HERE/limits" 2>/dev/null | cut -d' ' -f1)
 echo "limits: $(cfg limits.mode none) (${verdict:-ok})"
 if [ "$(cfg dreams.mode manual)" = daily ]; then

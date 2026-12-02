@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests scripts/configure on a throwaway copy of this repo (no network).
 #   scripts/tests/configure.test.sh        exit 0 when every assertion passes
-# Copies scripts/, templates/ and base.manifest into a git-initialised temp dir,
+# Copies scripts/, templates/, base.manifest and recommendations.md into a git-initialised temp dir,
 # adds a fixture CLAUDE.md, base-only paths and an origin that is the base, and
 # runs configure there with example values. Never touches the real repo.
 # gh is the stub in scripts/tests/stubs (no network).
@@ -19,7 +19,7 @@ check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then ok "$d"; else no "$d"
 tree_sum() { (cd "$R" && find . -path ./.git -prune -o -type f -print | LC_ALL=C sort | xargs shasum | shasum | cut -c1-40; git config --local --list | LC_ALL=C sort | shasum | cut -c1-40); }
 
 mkdir -p "$R"
-cp -R "$SRC/scripts" "$SRC/templates" "$SRC/base.manifest" "$R/"
+cp -R "$SRC/scripts" "$SRC/templates" "$SRC/base.manifest" "$SRC/recommendations.md" "$R/"
 git -C "$R" init -q
 git -C "$R" config user.name tester
 git -C "$R" config user.email tester@users.noreply.github.com
@@ -110,6 +110,8 @@ check "home.config default kept" grep -qx 'sweep.stale_hours=6' "$R/home.config"
 check "home.config worker_away default" grep -qx 'questions.worker_away=park' "$R/home.config"
 check "home.config close_finished default" grep -qx 'term.close_finished=ask' "$R/home.config"
 check "home.config sweep lookback default" grep -qx 'sweep.lookback_days=14' "$R/home.config"
+check "home.config: no recommendation picked: all off" grep -qx 'rec.default=off' "$R/home.config"
+check "home.config: no rec.<id> line without a pick" sh -c "! grep -qE '^rec\.[a-z-]+=on' '$R/home.config'"
 check "home.config guard.extra" grep -qx 'guard.extra=docker compose down' "$R/home.config"
 check "home.config homes" grep -qx 'homes.cellar.role=child' "$R/home.config"
 check "home.config homes topics" grep -qx 'homes.cellar.topics=cellar,wine list,bottling' "$R/home.config"
@@ -163,7 +165,7 @@ if [ -x "$R/scripts/checks/run" ]; then
 fi
 
 # 6. accounts.multi=no leaves no accounts page; plugins empty removes enabledPlugins
-R2="$W/home2"; mkdir -p "$R2"; cp -R "$SRC/scripts" "$SRC/templates" "$R2/"; cp "$R/CLAUDE.md" "$R2/CLAUDE.md"
+R2="$W/home2"; mkdir -p "$R2"; cp -R "$SRC/scripts" "$SRC/templates" "$SRC/recommendations.md" "$R2/"; cp "$R/CLAUDE.md" "$R2/CLAUDE.md"
 git -C "$R2" init -q
 sed -e 's/^accounts.multi=yes/accounts.multi=no/' -e '/^accounts.rows=/d' -e 's/^plugins=.*/plugins=/' "$A" > "$W/answers.no"
 "$R2/scripts/configure" --answers "$W/answers.no" >/dev/null 2>&1; rc=$?
@@ -186,6 +188,23 @@ check "unknown key: exit 0" [ "$rc" = 0 ]
 check "unknown key: warning printed" grep -qx "configure: warning: unknown key 'bogus.key' ignored" <<<"$out"
 check "unknown key: not written" sh -c "! grep -q 'bogus' '$R2/home.config' '$R2/.local/config'"
 check "existing wiki/index.md kept byte for byte" [ "$(shasum "$R2/wiki/index.md")" = "$wk" ]
+
+# 6e. recommendations: the picked ones are on, the rest follow rec.default=off; an unknown id is refused
+{ cat "$W/answers.no"; echo rec.on=short-final; echo rec.on=caffeinate; } > "$W/answers.rec"
+"$R2/scripts/configure" --answers "$W/answers.rec" >/dev/null 2>&1; rc=$?
+check "rec: exit 0" [ "$rc" = 0 ]
+check "rec: default off" grep -qx 'rec.default=off' "$R2/home.config"
+check "rec: picked ones on" sh -c "grep -qx 'rec.short-final=on' '$R2/home.config' && grep -qx 'rec.caffeinate=on' '$R2/home.config'"
+check "rec: rec_on reads them" bash -c ". '$R2/scripts/lib/config'; rec_on short-final && rec_on caffeinate && ! rec_on tab-names" 
+{ cat "$W/answers.no"; echo rec.on=all; } > "$W/answers.recall"
+"$R2/scripts/configure" --answers "$W/answers.recall" >/dev/null 2>&1
+check "rec: all turns on every listed one" [ "$(grep -c '^rec\.[a-z-]*=on$' "$R2/home.config")" = "$(grep -c '^- `[a-z0-9-]*`: ' "$SRC/recommendations.md")" ]
+{ cat "$W/answers.no"; echo rec.on=no-such-habit; } > "$W/answers.recbad"
+out=$("$R2/scripts/configure" --answers "$W/answers.recbad" 2>&1); rc=$?
+check "rec: an unknown id is refused" sh -c "[ '$rc' = 2 ] && printf '%s' \"\$1\" | grep -q 'rec.on=no-such-habit'" _ "$out"
+"$R2/scripts/configure" --answers "$W/answers.no" >/dev/null 2>&1
+check "rec: an old home without rec keys has every one on" bash -c "cd '$R2' && sed -i.bak '/^rec\./d' home.config && rm home.config.bak && . scripts/lib/config && rec_on tab-names && rec_on short-final"
+"$R2/scripts/configure" --answers "$W/answers.no" >/dev/null 2>&1
 
 # 6d. helpers asked on, device check fails: the answers file is rewritten to off
 mkdir -p "$W/notmac"; printf '#!/bin/sh\necho Linux\n' > "$W/notmac/uname"; chmod +x "$W/notmac/uname"
@@ -470,7 +489,7 @@ R8="$W/home8"; mkdir -p "$R8"; cp -R "$SRC/scripts" "$SRC/templates" "$R8/"
 printf 'repo=example-org/orchard-home\nhomes.peer.repo=example-org/peer-home\n' > "$R8/home.config"
 HC8=$(shasum "$R8/home.config")
 out=$("$R8/scripts/configure" --set 'term.sessions_dirs=~/.claude/sessions,/opt/p/*/sessions' --set term.groups=general,g1,g2 \
-  --set 'term.group.g1.cwd=~/Work/proj,~/Work/proj2' --set term.group.g1.home=peer --set term.group.general.home=self \
+  --set 'term.group.g1.cwd=~/homes/proj,~/homes/proj2' --set term.group.g1.home=peer --set term.group.general.home=self \
   --set term.freeze.default_mode=soft --set term.freeze.hard_grace=30 2>&1); rc=$?
 check "term keys: exit 0" [ "$rc" = 0 ]
 check "term keys: group key written to .local/config" grep -qx 'term.group.g1.home=peer' "$R8/.local/config"
