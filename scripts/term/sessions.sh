@@ -222,10 +222,12 @@ WINDOWS="$LOCAL_DIR/windows.json"
 
 window_for_group() { # window_for_group <group or role window> <survey --json lines> -> a window id, or "new"
   local g=$1 w cached
-  w=$(printf '%s\n' "$2" | jq -rs --arg g "$g" '[.[] | select((.place // .group) == $g)] | group_by(.window)
+  # a tmux pane's "window" (tmux:<session id>) is never a group's window: only iTerm2 windows are picked
+  w=$(printf '%s\n' "$2" | jq -rs --arg g "$g" '[.[] | select((.place // .group) == $g and ((.window // "") | tostring | startswith("tmux:") | not))] | group_by(.window)
     | map({w: .[0].window, n: length}) | sort_by(-.n) | .[0].w // empty' 2>/dev/null)
   [ -n "$w" ] && { echo "$w"; return 0; }
   cached=$(jq -r --arg g "$g" '[.[] | select(.group == $g)] | last | .window // empty' "$WINDOWS" 2>/dev/null)
+  case "$cached" in tmux:*) cached="" ;; esac
   if [ -n "$cached" ] &&
      printf '%s\n' "$2" | jq -es --arg w "$cached" 'any(.[]; .window == $w)' >/dev/null 2>&1 &&
      ! printf '%s\n' "$2" | jq -es --arg w "$cached" --arg g "$g" 'any(.[]; .window == $w and (.place // .group) != null and (.place // .group) != $g)' >/dev/null 2>&1; then

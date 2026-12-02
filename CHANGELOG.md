@@ -4,6 +4,20 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.5.0] - 2026-12-02
+
+### Added
+- Terminal helpers: a tmux pane is a tab. `term.sh open --tmux` starts a session in a detached tmux session named `<home folder>-<issue>` and records it like any tab; `screen`, `state`, `send`, `park`, `close`, `finished` and `survey` work on a pane by its tty, and its title is the tmux session name. A tmux pane starts with a clean login environment, and `resume`, `thaw` and `reopen` bring such a session back into tmux. Orchestrators that run workers while the owner is away can now close and park them through `term.sh`; a raw kill of such a worker made the bash guard ask the owner (HOME-496).
+- `close` and `park` stop the session's own helpers after the session has exited: processes below it that match the new key `term.helpers_re` (default `playwright|mcp|modelcontextprotocol`; empty turns it off) and their children, such as a Playwright MCP server and its browser. Each by exact PID and only while its command line is unchanged; the session's own process is still never signalled (HOME-498, HOME-062).
+- OpenSpec change `close-without-prompt`.
+
+### Changed
+- `close` and `park` refuse the session that runs the call: an orchestrator never closes or parks itself (HOME-497). `park`, like `close`, needs `--adopt` on a tab recorded as the owner's own. `--timeout` of `close`, `park` and `send`, and `park --issue`, take a plain number only.
+- The orchestrate skill: close and park only through `term.sh`, never with a raw kill or `tmux kill-session`; start a worker that runs while the owner is away with `term.sh open --tmux`; write a brief with the file tool, not a shell heredoc (the bash guard reads heredoc text as commands).
+
+### Fixed
+- A Claude Code notice with options ("Enter to confirm · Esc to close", such as the autocompact announcement) now reads as a dialog: `state` prints `dialog`, and `close`, `park` and `send` treat it like a question. Before, it read as a draft, and `close` would have typed a probe key into it.
+
 ## [1.4.3] - 2026-11-30
 
 ### Fixed

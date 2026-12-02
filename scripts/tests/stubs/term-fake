@@ -161,12 +161,15 @@ be_open() { # mirrors the real launch: the tab starts with "<shell> -lic '<wrapp
     new) while grep -qx "w$m" "$TERM_FAKE_DIR/windows" 2>/dev/null || fake_window_live "w$m"; do m=$((m + 1)); done
          w=w$m; echo "$w" >> "$TERM_FAKE_DIR/windows" ;;
     current) w=$(cat "$TERM_FAKE_DIR/front-window" 2>/dev/null || echo w1) ;;
+    tmux:*) echo "$w" >> "$TERM_FAKE_DIR/tmux-sessions" ;;   # a detached tmux session: no window, no focus change
     *) fake_window_live "$w" || { rmdir "$d"; return 1; } ;;
   esac
-  printf 'fake-%s' "$n" > "$d/tab"; printf 'claude' > "$d/mode"; : > "$d/box"; printf '%s' "$w" > "$d/window"
+  case "$w" in tmux:*) printf 'tmux:%%%s' "$n" > "$d/tab" ;; *) printf 'fake-%s' "$n" > "$d/tab" ;; esac
+  printf 'claude' > "$d/mode"; : > "$d/box"; printf '%s' "$w" > "$d/window"
   front=$(cat "$TERM_FAKE_DIR/front-tab" 2>/dev/null)
-  printf '%s' "$tty" > "$TERM_FAKE_DIR/front-tab"; printf '%s -> %s' "${front:-none}" "$tty" >> "$TERM_FAKE_DIR/focus"   # the new tab takes the focus
-  printf '%s' "$front" > "$TERM_FAKE_DIR/front-tab"; printf ' -> %s\n' "${front:-none}" >> "$TERM_FAKE_DIR/focus"       # and it is given back
+  case "$w" in tmux:*) front=SKIP ;; esac
+  [ "$front" = SKIP ] || { printf '%s' "$tty" > "$TERM_FAKE_DIR/front-tab"; printf '%s -> %s' "${front:-none}" "$tty" >> "$TERM_FAKE_DIR/focus"; }   # the new tab takes the focus
+  [ "$front" = SKIP ] || { printf '%s' "$front" > "$TERM_FAKE_DIR/front-tab"; printf ' -> %s\n' "${front:-none}" >> "$TERM_FAKE_DIR/focus"; }       # and it is given back
   printf '%s\n' "$1" >> "$TERM_FAKE_DIR/commands"
   printf '%s\n' "$line" >> "$TERM_FAKE_DIR/launches"
   printf '%s %s\n' "$tty" "$w" >> "$TERM_FAKE_DIR/placed"
@@ -187,7 +190,7 @@ be_open() { # mirrors the real launch: the tab starts with "<shell> -lic '<wrapp
     printf '%s' "$cwd" > "$TERM_FAKE_DIR/proc/$pid/cwd"
   fi
   [ -f "$TERM_FAKE_DIR/on-open" ] && /bin/bash "$TERM_FAKE_DIR/on-open" "$tty" "$pid" "$line" >/dev/null 2>&1
-  echo "fake-$n $tty $w"
+  echo "$(cat "$d/tab") $tty $w"
 }
 
 be_titles() { # the tab's file "title" (none: an empty title)
@@ -228,6 +231,18 @@ be_pid_ppid() { cat "$TERM_FAKE_DIR/proc/$1/ppid" 2>/dev/null; }
 be_self_pid() { cat "$TERM_FAKE_DIR/self-pid" 2>/dev/null || echo 0; }
 be_front_window() { cat "$TERM_FAKE_DIR/front-window" 2>/dev/null || echo w1; }
 be_kill() { echo "$1" >> "$TERM_FAKE_DIR/kills"; rm -rf "$TERM_FAKE_DIR/proc/$1"; }
+be_ps_tree() { # "<pid> <ppid> <command>" per fake process (ppid from its file "ppid", else 1)
+  local d
+  for d in "$TERM_FAKE_DIR"/proc/*; do
+    [ -d "$d" ] || continue
+    echo "${d##*/} $(cat "$d/ppid" 2>/dev/null || echo 1) $(cat "$d/cmd")"
+  done
+}
+be_tmux_name() { # a name is taken when it is a line of $TERM_FAKE_DIR/tmux-sessions ("tmux:<name>")
+  local n=1 c=$1
+  while grep -qx "tmux:$c" "$TERM_FAKE_DIR/tmux-sessions" 2>/dev/null; do n=$((n + 1)); c="$1-$n"; done
+  printf '%s\n' "$c"
+}
 be_mem_free() { cat "$TERM_FAKE_DIR/mem_free" 2>/dev/null || echo 80; }
 be_uuid() { uuidgen | tr 'A-Z' 'a-z'; }
 be_codex_threads() { # the thread list as lines "id|created_at|archived|source|cwd" in $TERM_FAKE_DIR/codex-threads; unreadable when absent

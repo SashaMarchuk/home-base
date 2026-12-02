@@ -650,10 +650,12 @@ check "r11 called from an unmapped Codex session: state works" [ "$(env CODEX_TH
 
 # ---------------------------------------------------------------- rule 12: kill exact PID after checking it
 signals_outside_pid_kill() { # code lines (comments dropped) outside pid_kill and the be_kill primitive that signal or call them
-  awk '/^pid_kill\(\)/ { inside = 1 } inside { if (/^}/) inside = 0; next } /^be_kill\(\)/ { next }
+  awk '/^(pid_kill|stop_helpers)\(\)/ { inside = 1 } inside { if (/^}/) inside = 0; next } /^be_kill\(\)/ { next }
     { sub(/(^|[[:space:]])#.*/, "") } /(^|[^A-Za-z0-9_])(p?kill(all)?|pid_kill|be_kill)([^A-Za-z0-9_]|$)/ { print NR ": " $0 }' "$1" | grep .
 }
-check "r12 no verb signals a PID (no kill or pid_kill outside pid_kill)" not signals_outside_pid_kill "$TERM_SH"
+check "r12 no verb signals a PID (no kill or pid_kill outside pid_kill and stop_helpers)" not signals_outside_pid_kill "$TERM_SH"
+printf 'stop_helpers() {\n  :\n}\nfoo() {\n  pid_kill 1 x\n}\n' > "$T/bad-signal"
+check "r12 lint catches a signal outside pid_kill and stop_helpers" signals_outside_pid_kill "$T/bad-signal"
 (
   export TERM_SH_LIB=1 TERM_SH_BACKEND=real
   . "$TERM_SH"
@@ -667,6 +669,23 @@ check "r12 no verb signals a PID (no kill or pid_kill outside pid_kill)" not sig
   kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
 ) > "$T/r12" 2>&1
 check "r12 real process: match killed, mismatch refused ($(tr '\n' ';' < "$T/r12"))" [ ! -s "$T/r12" ]
+
+# a real tmux pane starts with a clean environment: nothing of the launching home leaks into it (HOME-496)
+if command -v tmux >/dev/null 2>&1; then
+  envs="hbtest-env-$$"
+  (
+    export TERM_SH_LIB=1 TERM_SH_BACKEND=real HOME_ROOT=/leaked/home CLAUDE_CODE_SESSION_ID=leaked-id
+    . "$TERM_SH"
+    # the variables are expanded by the shell that env -i starts (in single quotes, as in a real tab command),
+    # not by the shell tmux runs the line with
+    printf '%s\n' 'printf "%s|%s|%s" "${HOME_ROOT:-unset}" "${CLAUDE_CODE_SESSION_ID:-unset}" "${HOME:-unset}" > "$1"; sleep 5' > "$T/env-probe"
+    be_open "/bin/sh $(shq "$T/env-probe") $(shq "$T/tmux-env")" "tmux:$envs" >/dev/null
+  )
+  n=0; while [ ! -s "$T/tmux-env" ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+  tmux kill-session -t "=$envs" 2>/dev/null
+  IFS='|' read -r e_root e_sid e_home < "$T/tmux-env" 2>/dev/null
+  check "r18 real tmux pane: no HOME_ROOT or session id of the launcher, HOME kept ($(cat "$T/tmux-env" 2>/dev/null))" test "${e_root:-}" = unset -a "${e_sid:-}" != leaked-id -a "${e_home:-}" = "$HOME"
+fi
 
 # ---------------------------------------------------------------- rule 13: no underscore function names
 for f in "$ROOT"/scripts/term/*.sh "$FAKE" "$ROOT"/scripts/tests/*.test.sh; do check "r13 ${f##*/} has no underscore functions" lint_underscore "$f"; done
@@ -838,6 +857,77 @@ check "r15 close --adopt refused on a draft" [ "$(rc_of ts close ttyh1 --adopt -
 check "r15 refused close leaves the tab bound to no issue" [ "$(jq -r '.[0] | (.adopted == true and .issue == null)' "$REG")" = true ]
 reset; new_tab --issue 12; issue 12 final; issue 13 final
 check "r15 an opened tab keeps its strict issue binding" [ "$(rc_of ts close "$TTY" --issue 13)" = 3 ]
+
+# ---------------------------------------------------------------- rule 18: tmux panes, the calling session, helpers
+fproc() { # fproc <pid> <ppid> <command>: a fake process with no tty
+  mkdir -p "$TERM_FAKE_DIR/proc/$1"; printf '%s' "$3" > "$TERM_FAKE_DIR/proc/$1/cmd"; printf '%s' "$2" > "$TERM_FAKE_DIR/proc/$1/ppid"; printf '??' > "$TERM_FAKE_DIR/proc/$1/tty"
+}
+reset; new_tab --issue 12 --tmux
+check "r18 open --tmux: the tab is a tmux pane" [ "$(cat "$(tabdir "$TTY")/tab")" = "tmux:%1" ]
+check "r18 open --tmux: a detached session named after the home and the issue" [ "$(jq -r '.[0].window' "$REG")" = "tmux:home-12" ]
+check "r18 open --tmux: no focus change" [ ! -s "$TERM_FAKE_DIR/focus" ]
+check "r18 open --tmux: no key typed" [ -z "$(keys)" ]
+TTY1=$TTY; new_tab --issue 12 --tmux
+check "r18 open --tmux: a name in use gets a suffix" [ "$(jq -r '.[1].window' "$REG")" = "tmux:home-12-2" ]
+reset; new_tab --tmux
+check "r18 open --tmux without an issue" [ "$(jq -r '.[0].window' "$REG")" = "tmux:home-worker" ]
+reset; new_tab --issue 12 --tmux; claim 12 "$SID"; ts park "$TTY" --issue 12 >/dev/null 2>&1
+check "r18 resume of a parked tmux worker -> back in tmux" ts resume "$SID" --silent
+check "r18 resumed tmux worker: a new detached tmux session, no terminal window" [ "$(jq -r --arg s "$SID" '[.[] | select(.session_id == $s)] | last | .window' "$REG")" = "tmux:home-12-2" ]
+reset term.groups=g1 "term.group.g1.cwd=$WORK"; new_tab --issue 12 --tmux; new_tab --issue 13
+check "r18 groups: a plain open after a tmux one never lands in the tmux session" [ "$(jq -r '.[1].window' "$REG")" != "tmux:home-12" ] && [ "$(jq -r '.[1].window | startswith("tmux:")' "$REG")" = false ]
+check "r18 groups: the tmux session got no second pane" [ "$(grep -c . "$TERM_FAKE_DIR/tmux-sessions")" = 1 ]
+check "r18 groups: regroup plans no move for a tmux pane" not grep -q "tmux:" <(ts regroup --dry-run 2>/dev/null)
+reset; new_tab --issue 12 --tmux; issue 12 final
+check "r18 close a finished session in a tmux pane" ts close "$TTY"
+check "r18 tmux close typed /exit then exit" [ "$(sent | tr '\n' ' ')" = "/exit exit " ]
+check "r18 tmux pane closed" [ "$(mode)" = closed ]
+reset; new_tab --issue 12; issue 12 final
+check "r18 close of the calling session (by its id) -> refused" [ "$(CLAUDE_CODE_SESSION_ID=$SID /bin/bash "$TERM_SH" close "$TTY" 2>/dev/null; echo $?)" = 3 ]
+check "r18 calling session: nothing typed" [ -z "$(keys)" ]
+check "r18 calling session: still alive" alive "$PID"
+fproc 900 "$PID" "/bin/bash $TERM_SH close $TTY"; printf '900' > "$TERM_FAKE_DIR/self-pid"
+check "r18 close from inside the session (process walk) -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "r18 park from inside the session -> refused" [ "$(rc_of ts park "$TTY" --issue 12)" = 3 ]
+check "r18 inside the session: nothing typed" [ -z "$(keys)" ]
+check "r18 inside the session: home-log not called" [ ! -f "$T/home-log.calls" ]
+rm -f "$TERM_FAKE_DIR/self-pid"
+reset; hand_tab ttyh1 702 "claude --resume $HSID"; claim 21 "$HSID"; ts adopt ttyh1 >/dev/null 2>&1
+check "r18 park of a recorded owner tab without --adopt -> refused" [ "$(rc_of ts park ttyh1 --issue 21)" = 3 ]
+check "r18 owner tab: home-log not called" [ ! -f "$T/home-log.calls" ]
+check "r18 owner tab still alive" alive 702
+reset; new_tab --issue 12; issue 12 final
+{ echo "Autocompact now defaults to 400k tokens"; echo "  > Apply (all models)"; echo "    Keep 1M"; echo "  Enter to confirm · Esc to close"; } > "$(tabdir "$TTY")/dialog"
+check "r18 a notice with options (Enter to confirm · Esc to close) reads as a dialog" [ "$(ts state "$TTY")" = dialog ]
+check "r18 close refuses on such a notice" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "r18 notice: nothing typed" [ -z "$(keys)" ]
+reset; new_tab --issue 12; issue 12 final
+for v in 'SECONDS[$(touch x)0]' '1+1' '-5' ''; do
+  check "r18 close --timeout '$v' -> usage error" [ "$(rc_of ts close "$TTY" --timeout "$v")" = 2 ]
+  check "r18 park --timeout '$v' -> usage error" [ "$(rc_of ts park "$TTY" --issue 12 --timeout "$v")" = 2 ]
+  check "r18 send --timeout '$v' -> usage error" [ "$(rc_of ts send "$TTY" hi --timeout "$v")" = 2 ]
+done
+check "r18 park --issue that is not a number -> usage error" [ "$(rc_of ts park "$TTY" --issue '1;2')" = 2 ]
+check "r18 bad options: nothing typed" [ -z "$(keys)" ]
+check "r18 close --timeout 30 still works" ts close "$TTY" --timeout 30
+reset; new_tab --issue 12; issue 12 final
+fproc 61001 "$PID" "node /x/node_modules/@playwright/mcp/cli.js --user-data-dir /x/pw-1"
+fproc 61002 61001 "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta --user-data-dir=/x/pw-1"
+fproc 61003 "$PID" "node /x/dev-server.js"
+fproc 61004 1 "node /y/@playwright/mcp/cli.js"
+check "r18 close with helpers left running" ts close "$TTY"
+check "r18 the session's playwright helper and its browser are stopped" [ "$(sort -n "$TERM_FAKE_DIR/kills" | tr '\n' ' ')" = "61001 61002 " ]
+check "r18 a process of the session that is no helper is left" alive 61003
+check "r18 a helper of another session is left" alive 61004
+check "r18 the session itself was not signalled" not grep -qx "$PID" "$TERM_FAKE_DIR/kills"
+reset term.helpers_re=; new_tab --issue 12; issue 12 final
+fproc 61001 "$PID" "node /x/@playwright/mcp/cli.js"
+check "r18 term.helpers_re empty: close" ts close "$TTY"
+check "r18 term.helpers_re empty: nothing signalled" [ ! -f "$TERM_FAKE_DIR/kills" ]
+reset; new_tab --issue 12; issue 12 final; put box "a real draft"
+fproc 61001 "$PID" "node /x/@playwright/mcp/cli.js"
+check "r18 refused close (a draft) signals no helper" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "r18 refused close: helper alive" alive 61001
 
 echo "term.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
