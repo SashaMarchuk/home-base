@@ -98,7 +98,7 @@ ans_has() { ans_keys | grep -qxF -- "$1"; }
 # ---------- key tables ----------
 REQUIRED="repo owner.names home.domain home.boundary lang.files lang.owner tracker.board labels.needs_owner limits.mode proactivity.mode dreams.mode accounts.multi terminal_helpers"
 PRESENT="plugins"
-REPEATABLE="home.rules guard.extra accounts.rows"
+REPEATABLE="home.rules guard.extra accounts.rows rec.on"
 # committed keys and their defaults (order = order in home.config)
 COMMITTED_DEFAULTS="repo=
 lang.files=en
@@ -109,6 +109,7 @@ tracker.board_write=
 labels.needs_owner=needs-owner
 questions.worker_away=park
 term.close_finished=ask
+rec.default=off
 base.url=
 limits.mode=none
 limits.threshold=90
@@ -302,6 +303,14 @@ enum proactivity.mode assigned off watch
 enum dreams.mode manual daily
 enum accounts.multi yes no
 enum terminal_helpers on off
+enum rec.default on off
+# recommendations picked (rec.on, repeatable): ids of recommendations.md, or all
+REC_IDS=$(sed -n 's/^- `\([a-z0-9-]*\)`: .*/\1/p' "$ROOT/recommendations.md" 2>/dev/null)
+REC_ON=""
+for r in $(ans_all rec.on | tr ',' ' '); do
+  if [ "$r" = all ]; then REC_ON=$REC_IDS; break; fi
+  printf '%s\n' "$REC_IDS" | grep -qxF -- "$r" && REC_ON="$REC_ON $r" || BAD+=("rec.on=$r (an id of recommendations.md, or all)")
+done
 for k in limits.threshold proactivity.every_minutes dreams.first_window_days sweep.stale_hours sweep.lookback_days; do num "$k"; done
 v=$(ans repo); [ -z "$v" ] || printf '%s' "$v" | grep -qE '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || BAD+=("repo=$v (owner/name)")
 url_key() { # a remote URL reduced to host/owner/name, for comparing
@@ -417,6 +426,7 @@ for h in $HOMES; do
   done
 done
 HOMES_LINES=${HOMES_LINES#$'\n'}
+REC_LINES=$(for r in $REC_ON; do echo "rec.$r=on"; done)
 VALUES=""
 while IFS= read -r line; do
   k=${line%%=*}; v=$(val "$k")
@@ -425,11 +435,12 @@ while IFS= read -r line; do
 done <<EOF
 $COMMITTED_DEFAULTS
 EOF
-HC=$(V_VALUES=$VALUES V_GUARD=$GUARD_LINES V_HOMES=$HOMES_LINES awk '
+HC=$(V_VALUES=$VALUES V_GUARD=$GUARD_LINES V_HOMES=$HOMES_LINES V_REC=$REC_LINES awk '
   BEGIN { n = split(ENVIRON["V_VALUES"], a, "\n")
           for (i = 1; i <= n; i++) { t = index(a[i], "\t"); if (t) v[substr(a[i], 1, t - 1)] = substr(a[i], t + 1) } }
   /^#@guard\.extra$/ { if (ENVIRON["V_GUARD"] != "") print ENVIRON["V_GUARD"]; next }
   /^#@homes$/ { if (ENVIRON["V_HOMES"] != "") print ENVIRON["V_HOMES"]; next }
+  /^#@rec$/ { if (ENVIRON["V_REC"] != "") print ENVIRON["V_REC"]; next }
   /^[a-z][a-z._]*=/ { k = substr($0, 1, index($0, "=") - 1); if (k in v) { print k "=" v[k]; next } }
   { print }' "$T/home.config")
 put home.config "$HC"
@@ -613,6 +624,7 @@ ans_all home.rules | grep -v '^$' | sed 's/^/  home.rules=/'
 ans_all guard.extra | grep -v '^$' | sed 's/^/  guard.extra=/'
 [ "$MULTI" = yes ] && for r in "${ROWS[@]}"; do echo "  accounts.rows=$r"; done
 [ -n "$HOMES_LINES" ] && printf '%s\n' "$HOMES_LINES" | sed 's/^/  /'
+[ -n "$REC_LINES" ] && printf '%s\n' "$REC_LINES" | sed 's/^/  /'
 
 # the git steps this session may not do, as one line for the person's own terminal
 [ -n "$PENDING" ] && echo "pending: $PENDING"

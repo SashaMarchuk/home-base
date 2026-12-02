@@ -719,6 +719,21 @@ if sel checks; then
   expect "checks pass again after the fixes" 0 "$H/scripts/checks/run"
 fi
 
+# ---------------------------------------------------------------- recommendations
+if sel recommendations; then
+  ids=$(sed -n 's/^- `\([a-z0-9-]*\)`: .*/\1/p' "$SRC/recommendations.md")
+  [ "$(printf '%s\n' "$ids" | grep -c .)" = 12 ] && ok || bad "recommendations: recommendations.md lists 12 ids"
+  ( cd "$SRC" && grep -rhoE '\[rec: [a-z0-9-]+\]' CLAUDE.md .claude/skills ) | sed 's/^\[rec: //; s/\]$//' | sort -u > "$T/used"
+  missing=$(printf '%s\n' "$ids" | sort -u | comm -13 - "$T/used")
+  [ -z "$missing" ] && ok || bad "recommendations: marked ids not in recommendations.md: $missing"
+  unused=$(printf '%s\n' "$ids" | sort -u | comm -23 - "$T/used")
+  [ -z "$unused" ] && ok || bad "recommendations: listed ids marked nowhere: $unused"
+  H="$T/rec"; mkhome "$H"; cp "$SRC/recommendations.md" "$H/"
+  HOME_ROOT=$H bash -c '. "$0"; rec_on short-final' "$SRC/scripts/lib/config" && ok || bad "recommendations: unset means on"
+  printf 'rec.default=off\nrec.tab-names=on\n' >> "$H/home.config"; mkdir -p "$H/.local"; printf 'rec.caffeinate=on\n' > "$H/.local/config"
+  HOME_ROOT=$H bash -c '. "$0"; ! rec_on short-final && rec_on tab-names && rec_on caffeinate' "$SRC/scripts/lib/config" && ok || bad "recommendations: rec.default=off with own lines"
+fi
+
 # ---------------------------------------------------------------- facts stub (Dreams sink)
 # No script here uses this stub; eval harnesses outside this repo run it, so this group is its only proof.
 if sel facts; then

@@ -4,7 +4,8 @@
 #   scripts/checks/run            all tracked files (CI, manual)
 #   scripts/checks/run --staged   staged content only (git pre-commit)
 # Checks: secrets (gitleaks, regex fallback), personal-value patterns, file size,
-# CLAUDE.md size and buffer, symlinks, DECISIONS.md ids, base-only paths in a home;
+# CLAUDE.md size and buffer, symlinks, DECISIONS.md ids, base-only paths in a home,
+# unresolved base-update conflict markers;
 # plugin drift between .claude/settings.json and .codex/config.toml is reported only.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
@@ -111,6 +112,10 @@ if cfg_has_home && [ -f base.manifest ]; then
     fi
   done < <(grep -E '^base-only[[:space:]]' base.manifest)
 fi
+
+# 9a. No unresolved base-update conflict (its markers name the release and this home).
+( cd "$TMP/tree" && xargs -0 grep -lE '^(<<<<<<< release v[0-9]|>>>>>>> this home$)' < "$TMP/files" 2>/dev/null ) > "$TMP/conflicts"
+[ -s "$TMP/conflicts" ] && fail "unresolved base-update conflict markers in: $(tr '\n' ' ' < "$TMP/conflicts")(resolve them, or git checkout HEAD -- <file> to take the release)"
 
 # 9. Plugin drift between Claude Code and Codex (only when the home has .codex/config.toml).
 #    Reported, never failed: a plugin may exist for one tool only.

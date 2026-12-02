@@ -8,12 +8,21 @@
 # records the release as a merge (strategy "ours") and then sets every base-owned path of the
 # release's base.manifest to the release's exact content: the flows paths, the base block and buffer
 # of CLAUDE.md (the home section below them stays as it is); base-only paths never enter. Your own edits
-# to base-owned files are saved first to .local/base-update/<from>-to-<to>-<time>.patch and listed; files
-# you added inside a base folder stay and are listed. It makes one commit and never pushes.
+# to base-owned files are then merged back (three-way: the release you were on, the new release, your
+# file): a clean merge is kept in the commit; on a conflict the commit holds the release's file and your
+# working tree holds the merge with conflict markers, left for you (or the base-update skill) to resolve.
+# An edit to code (anything under scripts/, .githooks/ or .github/, .codex/hooks.json, the hook and
+# plugin templates templates/settings.json and templates/codex-config.toml, any executable file) is
+# never kept unreviewed: the commit and the working tree keep the release's file, and the merge (clean or
+# with markers) waits in .local/base-update/review-<to>/, not executable. Text (skills, templates, rules) is kept.
+# The update commit runs no commit hook.
+# A copy of every edit is saved first to .local/base-update/<from>-to-<to>-<time>.patch; files you added
+# inside a base folder stay and are listed. It makes one commit and never pushes.
 # A rollback is one new commit made the same way (no reset, no revert), so it is safe after a push.
 # --dry-run does all of it in a temporary worktree, prints what would change and removes it; like
 # --check, it only fetches the release tags (and adds the base remote when missing).
-# Exit: 0 done or nothing to do, 1 refused (nothing changed), 2 usage, 3 the base cannot be reached.
+# Exit: 0 done or nothing to do, 1 refused (nothing changed), 2 usage, 3 the base cannot be reached,
+# 4 committed, but conflicts or held guard edits wait in the working tree (listed).
 set -u
 if [ "${BASE_UPDATE_COPY:-}" != 1 ]; then # run from a copy: an update replaces this very file
   c=$(mktemp "${TMPDIR:-/tmp}/base-update.XXXXXX") || exit 1
@@ -104,6 +113,21 @@ markers_ok() { # markers_ok <file>: one BASE:BEGIN, one BASE:END, one BUFFER 4/4
   awk '/^<!-- BASE:BEGIN/ { b++; if (!bl) bl = NR } /^<!-- BASE:END/ { e++; el = NR } /^<!-- BUFFER 4\/4/ { f++; fl = NR }
        END { exit !(b == 1 && e == 1 && f == 1 && bl < el && el < fl) }' "$1"
 }
+is_guard() { # code: an edit to it is never kept unreviewed (any script, hook, CI workflow or executable file)
+  printf '%s\n' "$1" | grep -qE '^(scripts/|\.githooks/|\.github/|\.codex/hooks\.json$|templates/settings\.json$|templates/codex-config\.toml$)' && return 0
+  [ "$(mode_of "$new" "$1")" = 100755 ] || [ "$(mode_of "$pre" "$1")" = 100755 ]
+}
+mode_of() { R ls-tree "$1" -- "$2" 2>/dev/null | awk '{ print $1; exit }'; }
+merge3() { # merge3 <old blob> <new blob> <home blob> <out file> <from> <to>: 0 clean, 1 conflicts, 2 cannot merge
+  local d; d=$(mktemp -d "$T/m3.XXXXXX") || return 2
+  R cat-file blob "$1" > "$d/o" && R cat-file blob "$2" > "$d/n" && R cat-file blob "$3" > "$d/p" || return 2
+  mkdir -p "$(dirname "$4")" || return 2
+  git merge-file -p --diff3 -L "release $6" -L "base $5" -L "this home" "$d/n" "$d/o" "$d/p" > "$4" 2>/dev/null
+  local rc=$?   # the number of conflicts (at most 127), or 255 for a binary file or an error
+  [ "$rc" = 0 ] && return 0
+  [ "$rc" -lt 128 ] && return 1
+  return 2
+}
 xg() { # xg <list file> <git args...>: git args -- <paths of the list>
   local list=$1; shift
   [ -s "$list" ] || return 0
@@ -144,7 +168,7 @@ apply() {
   done < "$T/f.new" | sort -u >> "$T/untracked"
   [ -s "$T/untracked" ] && { sort -u "$T/untracked" | sed 's/^/  /' >&2; die 1 "these files sit where $to puts a file or a folder; move them (your own files belong in tools/) and run again"; }
 
-  # Edits that the new content would replace: the file differs from both the old and the new base.
+  # The home's edits: a base-owned file that differs from both the old and the new base.
   { cat "$T/f.old"; comm -12 "$T/f.new" "$T/s.pre"; } | sort -u > "$T/s"
   : > "$T/lost"
   while IFS= read -r f; do
@@ -156,9 +180,36 @@ apply() {
   R show "$new:CLAUDE.md" | block_of > "$T/b.new"
   : > "$T/patch"
   [ -s "$T/lost" ] && xg "$T/lost" diff --binary "$old" "$pre" > "$T/patch"
+  BLOCK_EDIT=0
   if ! cmp -s "$T/b.pre" "$T/b.old" && ! cmp -s "$T/b.pre" "$T/b.new"; then
-    echo "CLAUDE.md (base block)" >> "$T/lost"
+    BLOCK_EDIT=1
     { echo "diff --git a/CLAUDE.md b/CLAUDE.md"; diff -u --label a/CLAUDE.md --label b/CLAUDE.md "$T/b.old" "$T/b.pre"; } >> "$T/patch"
+  fi
+  # Each edit is merged into the release's file (three-way: old base, release, home). kept: merged
+  # cleanly and committed; conflict: the release's file is committed and the merged file, with
+  # conflict markers, is left in the working tree; dropped: no merge possible (the release removes
+  # the file, the old base had no such file, a binary file or a link). The patch keeps every edit.
+  : > "$T/kept"; : > "$T/conflict"; : > "$T/held"; : > "$T/dropped"; mkdir -p "$T/merged"
+  while IFS= read -r f; do
+    o=$(blob "$old" "$f"); n=$(blob "$new" "$f"); p=$(blob "$pre" "$f")
+    if [ -z "$o" ] || [ -z "$n" ] || [ -z "$p" ] || [ "$(mode_of "$new" "$f")" = 120000 ] || [ "$(mode_of "$pre" "$f")" = 120000 ]; then
+      printf '%s\n' "$f" >> "$T/dropped"; continue
+    fi
+    merge3 "$o" "$n" "$p" "$T/merged/$f" "$from" "$to"
+    case $? in
+      0) if is_guard "$f"; then printf '%s\n' "$f" >> "$T/held"; else printf '%s\n' "$f" >> "$T/kept"; fi ;;
+      1) if is_guard "$f"; then printf '%s\n' "$f" >> "$T/held"; else printf '%s\n' "$f" >> "$T/conflict"; fi ;;
+      *) printf '%s\n' "$f" >> "$T/dropped" ;;
+    esac
+  done < "$T/lost"
+  if [ "$BLOCK_EDIT" = 1 ]; then
+    merge3 "$(R hash-object -w "$T/b.old")" "$(R hash-object -w "$T/b.new")" "$(R hash-object -w "$T/b.pre")" "$T/b.merged" "$from" "$to"
+    case $? in
+      0) echo "CLAUDE.md (base block)" >> "$T/kept" ;;
+      1) echo "CLAUDE.md (base block)" >> "$T/conflict" ;;
+      *) echo "CLAUDE.md (base block)" >> "$T/dropped" ;;
+    esac
+    echo "CLAUDE.md (base block)" >> "$T/lost"
   fi
   # Files the home added inside base folders: they stay.
   of_kind flows "$T/m.new" < "$T/s.pre" | sort -u | comm -23 - "$T/s.new" | comm -23 - "$T/f.old" > "$T/own"
@@ -174,12 +225,17 @@ apply() {
   comm -12 "$T/f.old" "$T/s.pre" | comm -23 - "$T/s.new" > "$T/gone"
   xg "$T/gone" rm -q -f
   xg "$T/checkout" checkout "$new"
-  { cat "$T/b.new"; R show "$pre:CLAUDE.md" | home_of; } > "$W/CLAUDE.md"
+  BLOCK=$T/b.new; grep -qxF "CLAUDE.md (base block)" "$T/kept" && BLOCK=$T/b.merged
+  { cat "$BLOCK"; R show "$pre:CLAUDE.md" | home_of; } > "$W/CLAUDE.md"
   G add CLAUDE.md
-  # Check: every file of the release's flows paths now matches the release.
+  grep -vxF "CLAUDE.md (base block)" "$T/kept" > "$T/kept.files"
+  while IFS= read -r f; do cp "$T/merged/$f" "$W/$f" && G add -- "$f"; done < "$T/kept.files"
+  # Check: every file of the release's flows paths now matches the release (a kept edit: the merge).
   : > "$T/bad"
   while IFS= read -r f; do
-    [ "$(G rev-parse -q --verify ":$f" 2>/dev/null)" = "$(blob "$new" "$f")" ] || printf '%s\n' "$f" >> "$T/bad"
+    want=$(blob "$new" "$f")
+    grep -qxF -- "$f" "$T/kept.files" && want=$(G hash-object -- "$T/merged/$f")
+    [ "$(G rev-parse -q --verify ":$f" 2>/dev/null)" = "$want" ] || printf '%s\n' "$f" >> "$T/bad"
   done < "$T/f.new"
   if [ -s "$T/bad" ]; then
     sed 's/^/  /' "$T/bad" >&2; G merge --abort >/dev/null 2>&1 || G reset -q --hard "$pre"
@@ -190,12 +246,27 @@ apply() {
   fi
   NOCHANGE=0
   printf '%s\n\n%s\n' "$subject" "$trailer" > "$T/msg"
-  if ! G commit -q -F "$T/msg" > "$T/commit.out" 2>&1; then
+  # No commit hook runs here: nothing of the home executes during an update (run scripts/checks/run after it).
+  if ! G -c core.hooksPath=/dev/null commit -q -F "$T/msg" > "$T/commit.out" 2>&1; then
     cat "$T/commit.out" >&2
     G merge --abort >/dev/null 2>&1 || G reset -q --hard "$pre"
     die 1 "the commit failed (see above); nothing changed"
   fi
   G diff --stat "$pre" HEAD > "$T/stat"
+  # Conflicts: the commit holds the release's file; the working tree gets the merge with its markers.
+  while IFS= read -r f; do
+    if [ "$f" = "CLAUDE.md (base block)" ]; then { cat "$T/b.merged"; G show HEAD:CLAUDE.md | home_of; } > "$W/CLAUDE.md"
+    else cp "$T/merged/$f" "$W/$f"; fi
+  done < "$T/conflict"
+  # Code held for review never goes into the working tree, where it could run: its merge is written,
+  # not executable, under .local/base-update/review-<to>/ (a real update only), and the release's file stays.
+  REVIEW=$ROOT/.local/base-update/review-$to
+  if [ "$DRY" = 0 ] && [ -s "$T/held" ]; then
+    rm -rf "$REVIEW"
+    while IFS= read -r f; do
+      mkdir -p "$REVIEW/$(dirname "$f")" && cp "$T/merged/$f" "$REVIEW/$f" && chmod 0644 "$REVIEW/$f"
+    done < "$T/held"
+  fi
   SETTINGS_CHANGED=0
   [ "$(blob "$pre" templates/settings.json)" != "$(blob "$new" templates/settings.json)" ] && SETTINGS_CHANGED=1
   return 0
@@ -209,18 +280,39 @@ report() { # report <from> <to> <patch name>
   sed 's/^/  /' "$T/stat"
   if [ -s "$T/lost" ]; then
     dest="$ROOT/.local/base-update/$name.patch"
-    if [ "$DRY" = 1 ]; then say "your edits to these base-owned files would be saved to $dest:"
-    elif mkdir -p "$ROOT/.local/base-update" && cp "$T/patch" "$dest"; then say "your edits to these base-owned files are saved in $dest:"
-    else say "could not write $dest; your edits are still in git history (git diff $LOSTREF $PRE -- <these files> shows them):"; fi
-    sed 's/^/  /' "$T/lost"
-    say "base-owned files take every update as they are. Move that text to your own place: rules to the home section of CLAUDE.md (below the BUFFER lines), settings to home.config or .local/config, your own scripts to tools/, your own skills to .claude/skills/<a name the base does not use>/. A fix the base needs goes to the base."
+    if [ "$DRY" = 1 ]; then say "a copy of your edits to base-owned files would be saved to $dest"
+    elif mkdir -p "$ROOT/.local/base-update" && cp "$T/patch" "$dest"; then say "a copy of your edits to base-owned files is saved in $dest"
+    else say "could not write $dest; your edits are still in git history (git diff $LOSTREF $PRE -- <the files> shows them)"; fi
+    if [ -s "$T/kept" ]; then
+      [ "$DRY" = 1 ] && say "your edits to these base-owned files would be merged into $to and kept:" || say "your edits to these base-owned files are merged into $to and kept:"
+      sed 's/^/  /' "$T/kept"
+    fi
+    if [ -s "$T/conflict" ]; then
+      if [ "$DRY" = 1 ]; then say "your edits to these base-owned files would conflict with $to:"
+      else say "CONFLICT: your edits to these base-owned files conflict with $to. The commit holds $to's file; your working tree holds the merge with conflict markers (<<<<<<< release / ||||||| base / >>>>>>> this home), not committed:"; fi
+      sed 's/^/  /' "$T/conflict"
+      [ "$DRY" = 1 ] || say "resolve each file (keep both changes where they fit), then commit it; to drop your edit instead: git checkout HEAD -- <file>. The base-update skill does this and asks the owner about a hard conflict."
+    fi
+    if [ -s "$T/held" ]; then
+      if [ "$DRY" = 1 ]; then say "your edits to these code files would be held for review (code is never changed unreviewed):"
+      else say "HELD: your edits to these code files (a script, a hook, an executable file) are held for review; code is never changed unreviewed. The commit and your working tree hold $to's file; the merge (with conflict markers where both changed the same lines) is in $REVIEW/<file>, not executable:"; fi
+      sed 's/^/  /' "$T/held"
+      [ "$DRY" = 1 ] || say "the owner reviews each one (diff <file> $REVIEW/<file>): to keep the edit, copy the reviewed merge over <file> (keep its mode) and commit it; to take the release, do nothing."
+    fi
+    if [ -s "$T/dropped" ]; then
+      [ "$DRY" = 1 ] && say "your edits to these base-owned files could not be merged (the release removes the file, this home deleted it or had it before the release added it, or it is a binary file or a link); they would take $to as it is:" \
+        || say "your edits to these base-owned files could not be merged (the release removes the file, this home deleted it or had it before the release added it, or it is a binary file or a link); they took $to as it is, and the copy above holds the edits:"
+      sed 's/^/  /' "$T/dropped"
+    fi
+    say "your own text is safest in your own places: rules in the home section of CLAUDE.md (below the BUFFER lines), settings in home.config or .local/config, scripts in tools/, skills in .claude/skills/<a name the base does not use>/. A fix the base needs goes to the base."
   fi
   if [ -s "$T/own" ]; then
     say "your own files inside base folders stay as they are (better in tools/ or your own skill folder):"
     sed 's/^/  /' "$T/own"
   fi
   [ "${SETTINGS_CHANGED:-0}" = 1 ] && say "templates/settings.json changed: apply its changed hook lines to .claude/settings.json by hand (keep enabledPlugins)"
-  [ "$DRY" = 1 ] || say "push when you are happy with it: git push. To undo: scripts/base-update --rollback"
+  if [ "$DRY" = 0 ] && { [ -s "$T/conflict" ] || [ -s "$T/held" ]; }; then say "resolve and commit the conflicts and review the held files first, then push: git push. To undo: git checkout HEAD -- <the conflict files>, then scripts/base-update --rollback"
+  else [ "$DRY" = 1 ] || say "push when you are happy with it: git push. To undo: scripts/base-update --rollback"; fi
 }
 
 changelog() { # changelog <from> <to> <release commit>: the CHANGELOG sections after <from> up to <to>
@@ -299,6 +391,7 @@ if [ "$MODE" = rollback ]; then
   [ "$DRY" = 1 ] && mkwt
   apply "$CURC" "$PREVC" "$CUR" "$PREV" "base-update: rollback $CUR -> $PREV" "Base-Rollback: $CUR -> $PREV"
   report "$CUR" "$PREV" "rollback-$CUR-to-$PREV-$(date -u +%Y%m%dT%H%M%SZ)"
+  [ "$DRY" = 0 ] && { [ -s "$T/conflict" ] || [ -s "$T/held" ]; } && exit 4
   exit 0
 fi
 
@@ -331,4 +424,5 @@ fi
 [ "$DRY" = 1 ] && mkwt
 apply "$OLDC" "$TOC" "$FROM" "$TO" "base-update: $FROM -> $TO" "Base-Update: $FROM -> $TO"
 report "$FROM" "$TO" "$FROM-to-$TO-$(date -u +%Y%m%dT%H%M%SZ)"
+[ "$DRY" = 0 ] && { [ -s "$T/conflict" ] || [ -s "$T/held" ]; } && exit 4
 exit 0

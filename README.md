@@ -106,7 +106,7 @@ scripts/base-update --rollback         # back to the release before the last upd
 
 ## Your own rules and settings
 
-A base update never touches these, so put everything of yours here and never edit a base file:
+A base update never touches these, so put everything of yours here rather than in a base file:
 
 | Yours | Where |
 |---|---|
@@ -117,7 +117,13 @@ A base update never touches these, so put everything of yours here and never edi
 | Your own skills | `.claude/skills/<a name the base does not use>/` |
 | Knowledge and decisions | `wiki/`, `DECISIONS.md` |
 
-If you edited a base-owned file anyway, the next update keeps your text safe: it saves your edits as a patch in `.local/base-update/<from>-to-<to>-<time>.patch`, applies the release, lists the files and says where that text belongs. Files you added inside a base folder (for example `scripts/my-tool`) stay where they are and are listed; move them to `tools/`. A fix the base itself needs goes to the base as an issue or a pull request.
+If you edited a base-owned file anyway, an update keeps your edit: it merges it into the release (three-way: the release you were on, the new one, your file). A clean merge is committed with the release. On a conflict (the release changed the same lines) the commit holds the release's file, and your working tree holds the merge with conflict markers (`<<<<<<< release vB`, `||||||| base vA`, `>>>>>>> this home`); the command exits 4 and lists the files. Resolve each and commit it, or take the release with `git checkout HEAD -- <file>`; the `base-update` skill does this for you and asks you only when the two changes contradict or the file is a guard or a hard rule. An edit to code (anything under `scripts/`, `.githooks/` or `.github/`, `.codex/hooks.json`, the hook and plugin templates `templates/settings.json` and `templates/codex-config.toml`, any executable file) is never kept on its own: the commit and the working tree keep the release's file, and the merge (clean, or with markers) waits for your review in `.local/base-update/review-<release>/`, not executable, so it cannot run before you look (listed under `HELD`); edits to text (skills, templates, the base block) are kept, and the update commit runs no commit hook. `scripts/checks/run` fails while a marker is left. A copy of every edit is also saved in `.local/base-update/<from>-to-<to>-<time>.patch`. An edit the release cannot take (it removes the file, a binary file or a link) is listed and kept only in that copy. Files you added inside a base folder (for example `scripts/my-tool`) stay where they are and are listed; `tools/` is the better place. A fix the base itself needs goes to the base as an issue or a pull request.
+
+This merge runs from the release you update from onwards: a home still on a release before 1.6.0 takes the update with its old command, which saves the edits as a patch instead. To merge on that first update, run the new command once from the release itself: `git fetch base 'refs/tags/v1.6.0:refs/base-tags/v1.6.0' && bash <(git show refs/base-tags/v1.6.0:scripts/base-update) 1.6.0`.
+
+## Recommendations
+
+Some rules of the base are habits of work, not safety rules: the length of the final message, tab titles next to session ids, re-checking an action the owner was asked to do, review pages for approvals and others. They are recommendations: `recommendations.md` lists them, and each is marked `[rec: <id>]` where it is written. Turn one off or on with `rec.<id>=off` or `rec.<id>=on` in `home.config` (or `.local/config` for one machine); a key that is not set follows `rec.default`, and with that unset too, the recommendation is on, so a home made before 1.6.0 works as before. A new home made with `configure` is asked which ones it wants and turns on only those (`rec.default=off`). The session-start report names the ones that are off.
 
 ## What never goes into a home
 
@@ -151,12 +157,12 @@ The terminal helpers (`scripts/term/term.sh`) open, freeze and thaw Claude Code 
 
 Run `scripts/tests/run.sh` to test the scripts (needs bash, jq, perl, python3, git; no network; a full run takes a few minutes).
 
-## Making a release (base maintainers)
+## Changing the base and making a release (base maintainers)
 
-1. Add a section `## [X.Y.Z] - <date>` at the top of `CHANGELOG.md` ([Keep a Changelog](https://keepachangelog.com): Added, Changed, Fixed, Removed; a major release adds "Do by hand").
-2. Write `X.Y.Z` into `VERSION`, commit, and tag the commit: `git tag -a vX.Y.Z -m vX.Y.Z`.
-3. Push `main` and the tag together, then make the GitHub release from that changelog section: `gh release create vX.Y.Z --verify-tag --title vX.Y.Z --notes-file <section>`.
+1. Each change (one branch, one pull request) adds its own note `release/notes/<branch>.md` (format in `release/notes/README.md`: a `bump:` line, then Keep a Changelog sections) and never edits `VERSION` or `CHANGELOG.md`. Parallel changes then never conflict on those two files.
+2. Right before a change merges, its branch runs `release/assemble` as its last commit (several changes released together: merge them into one release branch first, then assemble there). It writes the next version into `VERSION` (the largest bump among the notes), adds one `## [X.Y.Z] - <date>` section to `CHANGELOG.md` and deletes the notes. Commit it as `Release X.Y.Z: <one line>`.
+3. After the merge into `main`, tag the merge commit (`git tag -a vX.Y.Z -m vX.Y.Z <commit>`), push the tag, then make the GitHub release from that changelog section: `gh release create vX.Y.Z --verify-tag --title vX.Y.Z --notes-file <section>`.
 
-`main` moves only at a release, so a fresh clone is always a release.
+`main` moves only at a release, so a fresh clone is always a release. A change still open keeps only its note, so the next change to merge never conflicts with it on `VERSION` or `CHANGELOG.md`.
 
 Licence: MIT (see LICENSE)

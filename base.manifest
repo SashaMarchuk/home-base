@@ -21,6 +21,7 @@ flows scripts/
 flows templates/
 flows base.manifest
 flows VERSION
+flows recommendations.md
 flows .githooks/
 flows .github/workflows/home-checks.yml
 flows .github/workflows/home-sweep.yml
@@ -31,5 +32,7 @@ base-only .claude/commands/opsx/
 base-only .claude/skills/openspec-*
 base-only README.md
 base-only CHANGELOG.md
+# Release notes of changes not released yet, and the script that turns them into a release.
+base-only release/
 base-only LICENSE
 base-only .github/workflows/base-checks.yml

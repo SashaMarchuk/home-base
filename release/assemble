@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""release/assemble: turn the waiting release notes into one release of the base.
+
+  release/assemble [--date YYYY-MM-DD] [--dry-run]
+
+Every change (a branch, a pull request) writes its own note, release/notes/<name>.md, and never
+touches VERSION or CHANGELOG.md, so parallel changes never conflict there. At release time this
+script reads every note, picks the largest bump among them (major > minor > patch), writes the next
+version into VERSION, adds one CHANGELOG.md section that merges the notes' sections in the Keep a
+Changelog order, and deletes the notes. It commits and tags nothing; it prints the next steps.
+
+A note:
+  bump: minor
+  ### Added
+  - one line per change
+  ### Fixed
+  - ...
+Sections: Added, Changed, Deprecated, Removed, Fixed, Security, Do by hand (a major bump needs it).
+Exit: 0 done, 1 refused (nothing changed), 2 usage.
+"""
+import datetime
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+NOTES = os.path.join(ROOT, "release", "notes")
+ORDER = ["Added", "Changed", "Deprecated", "Removed", "Fixed", "Security", "Do by hand"]
+BUMPS = {"patch": 0, "minor": 1, "major": 2}
+
+
+def die(code, msg):
+    print("release/assemble: " + msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def regular(path, what):
+    """Refuse anything but a regular file (no link, no folder) on a real path inside the repo."""
+    root, real = os.path.realpath(ROOT), os.path.realpath(path)
+    if os.path.islink(path) or not os.path.isfile(path) or os.path.commonpath([real, root]) != root:
+        die(1, f"{what} must be a regular file inside the repo, not a link")
+    return path
+
+
+def write(path, text):
+    """Write through a new file in the same folder, then rename it over the old one (never follows a link)."""
+    tmp = path + ".assemble.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def parse(path):
+    name = os.path.basename(path)
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    if not lines or not re.fullmatch(r"bump: (major|minor|patch)", lines[0].strip()):
+        die(1, f"{name}: the first line must be 'bump: major', 'bump: minor' or 'bump: patch'")
+    bump = lines[0].split(":", 1)[1].strip()
+    sections, cur = {}, None
+    for line in lines[1:]:
+        m = re.fullmatch(r"### (.+?)\s*", line)
+        if m:
+            cur = m.group(1)
+            if cur not in ORDER:
+                die(1, f"{name}: unknown section '### {cur}' (allowed: {', '.join(ORDER)})")
+            sections.setdefault(cur, [])
+            continue
+        if cur is None:
+            if line.strip():
+                die(1, f"{name}: text before the first '### <section>' line")
+            continue
+        sections[cur].append(line)
+    for k in list(sections):
+        while sections[k] and not sections[k][-1].strip():
+            sections[k].pop()
+        while sections[k] and not sections[k][0].strip():
+            sections[k].pop(0)
+        if not sections[k]:
+            del sections[k]
+    if not sections:
+        die(1, f"{name}: no section with text")
+    return bump, sections
+
+
+def main(argv):
+    date, dry = datetime.date.today().isoformat(), False
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--date" and i + 1 < len(argv) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", argv[i + 1]):
+            date = argv[i + 1]
+            i += 1
+        elif a == "--dry-run":
+            dry = True
+        else:
+            die(2, "usage: release/assemble [--date YYYY-MM-DD] [--dry-run]")
+        i += 1
+
+    if os.path.islink(os.path.join(ROOT, "release")) or os.path.islink(NOTES):
+        die(1, "release/ and release/notes/ must be folders, not links")
+    files = sorted(
+        os.path.join(NOTES, f) for f in (os.listdir(NOTES) if os.path.isdir(NOTES) else [])
+        if f.endswith(".md") and f != "README.md"
+    )
+    if not files:
+        die(1, "no notes in release/notes/; nothing to release")
+    for p in files:
+        regular(p, "release/notes/" + os.path.basename(p))
+    version_path = regular(os.path.join(ROOT, "VERSION"), "VERSION")
+    log_path = regular(os.path.join(ROOT, "CHANGELOG.md"), "CHANGELOG.md")
+    with open(version_path, encoding="utf-8") as f:
+        cur = f.read().strip()
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", cur)
+    if not m:
+        die(1, f"VERSION holds '{cur}', not X.Y.Z")
+    major, minor, patch = map(int, m.groups())
+
+    notes = [parse(p) for p in files]
+    bump = max((b for b, _ in notes), key=BUMPS.get)
+    if bump == "major" and not any("Do by hand" in s for _, s in notes):
+        die(1, "a major bump needs a '### Do by hand' section in its note")
+    new = {"major": f"{major + 1}.0.0", "minor": f"{major}.{minor + 1}.0", "patch": f"{major}.{minor}.{patch + 1}"}[bump]
+
+    out = [f"## [{new}] - {date}", ""]
+    for sec in ORDER:
+        body = [line for _, s in notes for line in s.get(sec, [])]
+        if body:
+            out += [f"### {sec}", *body, ""]
+    section = "\n".join(out)
+
+    with open(log_path, encoding="utf-8") as f:
+        log = f.read()
+    if re.search(rf"^## \[{re.escape(new)}\]", log, re.M):
+        die(1, f"CHANGELOG.md already has a section for {new}")
+    at = re.search(r"^## \[", log, re.M)
+    log = log[: at.start()] + section + "\n" + log[at.start():] if at else log.rstrip("\n") + "\n\n" + section + "\n"
+
+    print(f"release/assemble: {cur} -> {new} ({bump}), from {len(files)} note(s):")
+    for p in files:
+        print("  release/notes/" + os.path.basename(p))
+    print(section)
+    if dry:
+        print("release/assemble: dry run; nothing changed")
+        return 0
+    write(log_path, log)
+    write(version_path, new + "\n")
+    for p in files:
+        os.remove(p)
+    print(f"release/assemble: VERSION is {new}, CHANGELOG.md has its section, the notes are removed. Next:")
+    print(f"  git add -A VERSION CHANGELOG.md release/notes && git commit -m 'Release {new}: <one line>'")
+    print(f"  after the merge into main: git tag -a v{new} -m v{new} <merge commit>, push the tag,")
+    print(f"  gh release create v{new} --verify-tag --title v{new} --notes-file <that section>")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
