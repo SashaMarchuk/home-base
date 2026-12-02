@@ -104,16 +104,17 @@ git -C "$H" add -A; git -C "$H" commit -q -m "edit base files"
 run bash "$H/scripts/base-update"
 p=$(ls "$H"/.local/base-update/*.patch 2>/dev/null | head -1)
 [ "$RC" = 4 ] && [ -n "$p" ] && grep -q 'echo my tweak' "$p" && grep -q 'changed by me' "$p" && ok || bad "edited: exit 4 and a copy of the edits saved"
+r="$H/.local/base-update/review-v1.3.0/scripts/tool"
 [ "$(git -C "$H" show HEAD:scripts/tool)" = "$(git -C "$H" show v1.3.0:scripts/tool)" ] && ! git -C "$H" show HEAD:CLAUDE.md | grep -q 'changed by me' \
   && [ "$(ver "$H")" = 1.3.0 ] && ok || bad "edited: the commit holds the release"
-grep -q '^<<<<<<< release v1.3.0' "$H/scripts/tool" && grep -q '^||||||| base v1.0.0' "$H/scripts/tool" && grep -q 'echo my tweak' "$H/scripts/tool" \
-  && grep -q '^>>>>>>> this home' "$H/scripts/tool" && ok || bad "edited: the working tree holds the merge with markers"
+grep -q '^<<<<<<< release v1.3.0' "$r" && grep -q '^||||||| base v1.0.0' "$r" && grep -q 'echo my tweak' "$r" && grep -q '^>>>>>>> this home' "$r" \
+  && [ ! -x "$r" ] && [ "$(cat "$H/scripts/tool")" = "$(git -C "$H" show v1.3.0:scripts/tool)" ] && ok || bad "edited: a script's conflict waits outside the working tree, not executable"
 grep -q 'changed by me' "$H/CLAUDE.md" && grep -q 'base rules two' "$H/CLAUDE.md" && grep -q 'my own rule' "$H/CLAUDE.md" && ok || bad "edited: CLAUDE.md block conflict in the working tree, home section kept"
-[ "$(git -C "$H" status --porcelain --untracked-files=no | sort | tr '\n' ' ')" = " M CLAUDE.md  M scripts/tool " ] && ok || bad "edited: only the conflict files are left uncommitted"
-has "CONFLICT" && has "scripts/tool" && has "CLAUDE.md (base block)" && has "home section of CLAUDE.md" && ok || bad "edited: conflicts listed, places named"
+[ "$(git -C "$H" status --porcelain --untracked-files=no | tr '\n' ' ')" = " M CLAUDE.md " ] && ok || bad "edited: only the text conflict is left uncommitted"
+has "CONFLICT" && has "HELD" && has "scripts/tool" && has "CLAUDE.md (base block)" && has "home section of CLAUDE.md" && ok || bad "edited: conflicts listed, places named"
 [ -f "$H/scripts/my-own" ] && has "scripts/my-own" && ok || bad "edited: own file in a base folder kept and listed"
 grep -q 'scripts/new-thing' "$p" && bad "edited: untouched base files must not be in the patch" || ok
-git -C "$H" checkout -q HEAD -- scripts/tool CLAUDE.md
+git -C "$H" checkout -q HEAD -- CLAUDE.md
 ( cd "$H" && git checkout -q v1.0.0 -- scripts/tool CLAUDE.md && git apply --check "$p" ) && ok || bad "edited: the whole patch applies to the old release"
 git -C "$H" checkout -q HEAD -- scripts/tool CLAUDE.md
 run bash "$H/scripts/base-update" --rollback
@@ -124,7 +125,7 @@ H="$T/edited-dry"; mkhome "$H" v1.0.0
 printf 'echo my tweak\n' >> "$H/scripts/tool"; git -C "$H" commit -q -am tweak
 head=$(git -C "$H" rev-parse HEAD)
 run bash "$H/scripts/base-update" --dry-run
-[ "$RC" = 0 ] && has "would conflict" && has "scripts/tool" && [ "$(git -C "$H" rev-parse HEAD)" = "$head" ] && [ -z "$(git -C "$H" status --porcelain --untracked-files=no)" ] \
+[ "$RC" = 0 ] && has "would be held" && has "scripts/tool" && [ "$(git -C "$H" rev-parse HEAD)" = "$head" ] && [ -z "$(git -C "$H" status --porcelain --untracked-files=no)" ] \
   && ok || bad "edited: a dry run names the conflict and changes nothing"
 
 # 3b2. A clean edit to code (here a guard file) is held, not kept; no commit hook of the home runs during the update.
@@ -134,8 +135,9 @@ printf '#!/bin/sh\ntouch "%s/hook-ran"\n' "$T" > "$H/tools/hooks/pre-commit"; ch
 git -C "$H" add -A; git -C "$H" commit -q -m "guard tweak"; git -C "$H" config core.hooksPath tools/hooks; rm -f "$T/hook-ran"
 run bash "$H/scripts/base-update"
 [ "$RC" = 4 ] && has "HELD" && has "scripts/lib/config" && ok || bad "guard: a clean guard edit is held, exit 4"
-[ "$(git -C "$H" show HEAD:scripts/lib/config)" = "$(git -C "$H" show v1.3.0:scripts/lib/config)" ] && grep -q 'my guard tweak' "$H/scripts/lib/config" && ! grep -q '^<<<<<<<' "$H/scripts/lib/config" \
-  && ok || bad "guard: the commit holds the release, the working tree the clean merge"
+[ "$(git -C "$H" show HEAD:scripts/lib/config)" = "$(git -C "$H" show v1.3.0:scripts/lib/config)" ] && ! grep -q 'my guard tweak' "$H/scripts/lib/config" \
+  && grep -q 'my guard tweak' "$H/.local/base-update/review-v1.3.0/scripts/lib/config" && [ -z "$(git -C "$H" status --porcelain --untracked-files=no)" ] \
+  && ok || bad "guard: the commit and the working tree hold the release, the clean merge waits in .local"
 [ ! -e "$T/hook-ran" ] && ok || bad "guard: no commit hook runs during the update"
 git -C "$H" config --unset core.hooksPath
 
@@ -150,10 +152,9 @@ git -C "$H" commit -q -am "edit base files"
 run bash "$H/scripts/base-update" 1.3.2
 [ "$RC" = 4 ] && [ "$(git -C "$H" show HEAD:templates/multi | tr '\n' ' ')" = "ONE two three four five, mine " ] && ok || bad "merged: both changes kept in the commit"
 [ "$(git -C "$H" show HEAD:templates/settings.json)" = '{"hooks":2, "mine":1}' ] && ok || bad "merged: an edit to a text file the release does not touch is kept"
-[ "$(git -C "$H" show HEAD:scripts/new-thing)" = "new in 1.1" ] && [ "$(cat "$H/scripts/new-thing")" = "new in 1.1, mine" ] && has "HELD" && ok || bad "merged: a clean edit to a script is held, not kept"
-[ "$(git -C "$H" status --porcelain --untracked-files=no)" = " M scripts/new-thing" ] && [ "$(ver "$H")" = 1.3.2 ] && ok || bad "merged: only the held script is left uncommitted"
+[ "$(git -C "$H" show HEAD:scripts/new-thing)" = "new in 1.1" ] && [ "$(cat "$H/scripts/new-thing")" = "new in 1.1" ] && [ "$(cat "$H/.local/base-update/review-v1.3.2/scripts/new-thing")" = "new in 1.1, mine" ] && has "HELD" && ok || bad "merged: a clean edit to a script is held, not kept"
+[ -z "$(git -C "$H" status --porcelain --untracked-files=no)" ] && [ "$(ver "$H")" = 1.3.2 ] && ok || bad "merged: nothing is left uncommitted"
 has "merged into v1.3.2 and kept" && ! has "CONFLICT" && ok || bad "merged: kept edits listed"
-git -C "$H" checkout -q HEAD -- scripts/new-thing
 git -C "$H" show HEAD:CLAUDE.md | grep -q 'base rules three' && ok || bad "merged: the base block takes the release"
 git -C "$B" tag -d v1.3.1 v1.3.2 >/dev/null; git -C "$B" reset -q --hard HEAD~2
 

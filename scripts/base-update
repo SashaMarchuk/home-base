@@ -12,7 +12,8 @@
 # file): a clean merge is kept in the commit; on a conflict the commit holds the release's file and your
 # working tree holds the merge with conflict markers, left for you (or the base-update skill) to resolve.
 # An edit to code (anything under scripts/ or .githooks/, .codex/hooks.json, any executable file) is
-# never kept unreviewed: even a clean merge is held like a conflict. Text (skills, templates, rules) is kept.
+# never kept unreviewed: the commit and the working tree keep the release's file, and the merge (clean or
+# with markers) waits in .local/base-update/review-<to>/, not executable. Text (skills, templates, rules) is kept.
 # The update commit runs no commit hook.
 # A copy of every edit is saved first to .local/base-update/<from>-to-<to>-<time>.patch; files you added
 # inside a base folder stay and are listed. It makes one commit and never pushes.
@@ -196,7 +197,7 @@ apply() {
     merge3 "$o" "$n" "$p" "$T/merged/$f" "$from" "$to"
     case $? in
       0) if is_guard "$f"; then printf '%s\n' "$f" >> "$T/held"; else printf '%s\n' "$f" >> "$T/kept"; fi ;;
-      1) printf '%s\n' "$f" >> "$T/conflict" ;;
+      1) if is_guard "$f"; then printf '%s\n' "$f" >> "$T/held"; else printf '%s\n' "$f" >> "$T/conflict"; fi ;;
       *) printf '%s\n' "$f" >> "$T/dropped" ;;
     esac
   done < "$T/lost"
@@ -256,7 +257,15 @@ apply() {
     if [ "$f" = "CLAUDE.md (base block)" ]; then { cat "$T/b.merged"; G show HEAD:CLAUDE.md | home_of; } > "$W/CLAUDE.md"
     else cp "$T/merged/$f" "$W/$f"; fi
   done < "$T/conflict"
-  while IFS= read -r f; do cp "$T/merged/$f" "$W/$f"; done < "$T/held"   # clean, but held for review
+  # Code held for review never goes into the working tree, where it could run: its merge is written,
+  # not executable, under .local/base-update/review-<to>/ (a real update only), and the release's file stays.
+  REVIEW=$ROOT/.local/base-update/review-$to
+  if [ "$DRY" = 0 ] && [ -s "$T/held" ]; then
+    rm -rf "$REVIEW"
+    while IFS= read -r f; do
+      mkdir -p "$REVIEW/$(dirname "$f")" && cp "$T/merged/$f" "$REVIEW/$f" && chmod 0644 "$REVIEW/$f"
+    done < "$T/held"
+  fi
   SETTINGS_CHANGED=0
   [ "$(blob "$pre" templates/settings.json)" != "$(blob "$new" templates/settings.json)" ] && SETTINGS_CHANGED=1
   return 0
@@ -284,10 +293,10 @@ report() { # report <from> <to> <patch name>
       [ "$DRY" = 1 ] || say "resolve each file (keep both changes where they fit), then commit it; to drop your edit instead: git checkout HEAD -- <file>. The base-update skill does this and asks the owner about a hard conflict."
     fi
     if [ -s "$T/held" ]; then
-      if [ "$DRY" = 1 ]; then say "your edits to these code files would merge cleanly but are held for review (code is never changed unreviewed):"
-      else say "HELD: your edits to these code files merge cleanly, but code (a script, a hook, an executable file) is never changed unreviewed. The commit holds $to's file; your working tree holds the clean merge, not committed:"; fi
+      if [ "$DRY" = 1 ]; then say "your edits to these code files would be held for review (code is never changed unreviewed):"
+      else say "HELD: your edits to these code files (a script, a hook, an executable file) are held for review; code is never changed unreviewed. The commit and your working tree hold $to's file; the merge (with conflict markers where both changed the same lines) is in $REVIEW/<file>, not executable:"; fi
       sed 's/^/  /' "$T/held"
-      [ "$DRY" = 1 ] || say "the owner reviews each one: commit it to keep the edit, or git checkout HEAD -- <file> to take the release."
+      [ "$DRY" = 1 ] || say "the owner reviews each one (diff <file> $REVIEW/<file>): to keep the edit, copy the reviewed merge over <file> (keep its mode) and commit it; to take the release, do nothing."
     fi
     if [ -s "$T/dropped" ]; then
       [ "$DRY" = 1 ] && say "your edits to these base-owned files could not be merged (the release removes the file, this home deleted it or had it before the release added it, or it is a binary file or a link); they would take $to as it is:" \
@@ -301,7 +310,7 @@ report() { # report <from> <to> <patch name>
     sed 's/^/  /' "$T/own"
   fi
   [ "${SETTINGS_CHANGED:-0}" = 1 ] && say "templates/settings.json changed: apply its changed hook lines to .claude/settings.json by hand (keep enabledPlugins)"
-  if [ "$DRY" = 0 ] && { [ -s "$T/conflict" ] || [ -s "$T/held" ]; }; then say "resolve and commit the conflicts and held files first, then push: git push. To undo: git checkout HEAD -- <the conflict files>, then scripts/base-update --rollback"
+  if [ "$DRY" = 0 ] && { [ -s "$T/conflict" ] || [ -s "$T/held" ]; }; then say "resolve and commit the conflicts and review the held files first, then push: git push. To undo: git checkout HEAD -- <the conflict files>, then scripts/base-update --rollback"
   else [ "$DRY" = 1 ] || say "push when you are happy with it: git push. To undo: scripts/base-update --rollback"; fi
 }
 
