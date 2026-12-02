@@ -4,6 +4,19 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.6.0] - 2026-12-02
+
+### Added
+- `scripts/base-update` merges this home's edits to base-owned files into each release instead of replacing them (three-way: the release you were on, the new one, your file). A clean merge is committed with the release and listed. On a conflict the commit holds the release's file, the working tree holds the merge with markers (`<<<<<<< release vB`, `||||||| base vA`, `>>>>>>> this home`), the files are listed and the exit is 4; the `base-update` skill resolves them and asks the owner only when the two changes contradict or the file is a guard or a hard rule. A copy of every edit is still saved in `.local/base-update/`. `scripts/checks/run` fails while a marker is left (HOME-499).
+- Recommendations: `recommendations.md` lists 12 habits of work (the short final message, tab titles next to ids, the "Heads up" notice, no time estimates, the sticky account, re-checks of an owner action, review pages, the voice transcript check, Codex as an equal executor, caffeinate, the finished-tab subagents, a PR carried until green). Each is marked `[rec: <id>]` where it is written and applies only while on: `rec.<id>=on|off`, else `rec.default`, else on. The session-start report names the ones that are off (HOME-501).
+- `configure` asks a new home which habits it wants and turns on only those: `rec.default=off` and `rec.<id>=on` per pick, answer key `rec.on` (HOME-502).
+- Base maintainers: each change writes its own note in `release/notes/`; `release/assemble` makes the version and the changelog section at release time, so parallel changes no longer conflict on `VERSION` and `CHANGELOG.md` (HOME-500).
+
+### Changed
+- `CLAUDE.md` base block: rules 10, 13, 14, 18 and 19 keep their numbers; their habit parts are marked as recommendations, and rule 16 says an edit to a base-owned file is merged, not removed. A home with no `rec.*` key keeps every habit on, so nothing changes for it.
+- The merge of your edits starts with the update after this one, because the update to this release runs your current command. To merge at once, run the release's own command: `git fetch base 'refs/tags/v1.6.0:refs/base-tags/v1.6.0' && bash <(git show refs/base-tags/v1.6.0:scripts/base-update) 1.6.0`.
+- Test fixtures use neutral names.
+
 ## [1.5.0] - 2026-12-02
 
 ### Added
