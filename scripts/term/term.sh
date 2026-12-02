@@ -1309,8 +1309,14 @@ related_registries() { # -> the registry file of each related home with a local 
 
 not_caller() { # after resolve: refuse the session that runs this call (an orchestrator never closes or parks itself),
   # and refuse every call from a worker this home or a related home opened: only an orchestrator or the owner closes or parks
-  local w r kind tty pid match
+  local w r kind tty pid match up="" p n=0
   find_caller
+  p=$(be_self_pid)   # every process above this call: a worker is found by its PID whatever its launcher or session id
+  while [ $n -lt 64 ]; do
+    case "$p" in ''|*[!0-9]*) break ;; esac
+    [ "$p" -gt 1 ] || break
+    up="$up $p "; p=$(be_pid_ppid "$p"); n=$((n + 1))
+  done
   if is_caller "$T_TTY" || { [ -n "$T_SID" ] && { [ "$T_SID" = "${CLAUDE_CODE_SESSION_ID:-}" ] || [ "$T_SID" = "${CODEX_THREAD_ID:-}" ]; }; }; then
     die 3 "the tab on $T_TTY runs the session that called this; it never closes or parks itself"
   fi
@@ -1320,15 +1326,18 @@ not_caller() { # after resolve: refuse the session that runs this call (an orche
     [ -f "$r" ] || continue
     # an open worker entry named by the caller's session id, or on a caller tty whose recorded process still runs
     # there with its recorded command (a stale entry on a reused tty is no evidence)
-    w=$(jq -r --arg t " $CALLER_TTYS " --arg a "${CLAUDE_CODE_SESSION_ID:-}" --arg b "${CODEX_THREAD_ID:-}" '
+    w=$(jq -r --arg t " $CALLER_TTYS " --arg a "${CLAUDE_CODE_SESSION_ID:-}" --arg b "${CODEX_THREAD_ID:-}" --arg u "$up" '
       .[] | select(.closed == null and .lost == null and (.role // "worker") == "worker")
           | if (.session_id != null and (.session_id == $a or .session_id == $b)) then "sid - - -"
+            elif (. as $e | $e.pid != null and ($u | contains(" " + ($e.pid | tostring) + " "))) then "pid \(.tty // "-") \(.pid) \(.match // "-")"
             elif (. as $e | $t | contains(" " + ($e.tty // "-") + " ")) then "tty \(.tty) \(.pid // "-") \(.match // "-")"
             else empty end' "$r" 2>/dev/null) ||
       die 3 "cannot read $r to check the calling session; not acting"
     while read -r kind tty pid match; do
       [ -n "$kind" ] || continue
-      if [ "$kind" = tty ]; then
+      if [ "$kind" = pid ]; then   # an ancestor of this call: it is the recorded worker while it still runs its command
+        pid_alive_as "$pid" "$match" || continue
+      elif [ "$kind" = tty ]; then
         case "$pid" in ''|-|*[!0-9]*) continue ;; esac
         [ "$(be_pid_tty "$pid")" = "$tty" ] && pid_alive_as "$pid" "$match" || continue
       fi
