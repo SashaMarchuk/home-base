@@ -921,6 +921,9 @@ fproc 905 1 "mycli --session-id old-id"; printf 'ttyz8' > "$TERM_FAKE_DIR/proc/9
 jq -n '[{session_id: "old-id", tty: "ttyz8", pid: 905, match: "old-id", role: "worker", closed: null}]' > "$SIB/.local/registry.json"
 check "r18 a related worker with another launcher and a moved session id (found by PID) -> refused" [ "$(CLAUDE_CODE_SESSION_ID=new-id /bin/bash "$TERM_SH" park "$TTY" --issue 12 >/dev/null 2>&1; echo $?)" = 3 ]
 check "r18 PID-found worker: nothing typed" [ -z "$(keys)" ]
+fproc 907 1 "/bin/bash $TERM_SH park $TTY --issue 12"; printf '907' > "$TERM_FAKE_DIR/self-pid"   # sent to the background: its parent is gone
+check "r18 a detached call from an agent session (no agent above it) -> refused" [ "$(CLAUDE_CODE_SESSION_ID=new-id /bin/bash "$TERM_SH" park "$TTY" --issue 12 >/dev/null 2>&1; echo $?)" = 3 ]
+check "r18 detached call: nothing typed" [ -z "$(keys)" ]
 rm -f "$TERM_FAKE_DIR/self-pid" "$SIB/.local/registry.json"
 reset; hand_tab ttyh1 702 "claude --resume $HSID"; claim 21 "$HSID"; ts adopt ttyh1 >/dev/null 2>&1
 check "r18 park of a recorded owner tab without --adopt -> refused" [ "$(rc_of ts park ttyh1 --issue 21)" = 3 ]

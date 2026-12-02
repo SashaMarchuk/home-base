@@ -1309,14 +1309,21 @@ related_registries() { # -> the registry file of each related home with a local 
 
 not_caller() { # after resolve: refuse the session that runs this call (an orchestrator never closes or parks itself),
   # and refuse every call from a worker this home or a related home opened: only an orchestrator or the owner closes or parks
-  local w r kind tty pid match up="" p n=0
+  local w r kind tty pid match up="" p n=0 agent=0
   find_caller
   p=$(be_self_pid)   # every process above this call: a worker is found by its PID whatever its launcher or session id
   while [ $n -lt 64 ]; do
     case "$p" in ''|*[!0-9]*) break ;; esac
     [ "$p" -gt 1 ] || break
-    up="$up $p "; p=$(be_pid_ppid "$p"); n=$((n + 1))
+    up="$up $p "
+    case "$(first_base "$(be_pid_cmd "$p" 2>/dev/null)")" in claude|codex|"$(launch_name)") agent=1 ;; esac
+    p=$(be_pid_ppid "$p"); n=$((n + 1))
   done
+  # A call from an agent session (its id in the environment) with no agent process above it was detached (sent to
+  # the background, its parent gone): who made it cannot be checked, so it is refused.
+  if [ "$agent" = 0 ] && [ -n "${CLAUDE_CODE_SESSION_ID:-}${CODEX_THREAD_ID:-}" ]; then
+    die 3 "called from an agent session, but no agent process runs above this call (a detached or background call); not acting"
+  fi
   if is_caller "$T_TTY" || { [ -n "$T_SID" ] && { [ "$T_SID" = "${CLAUDE_CODE_SESSION_ID:-}" ] || [ "$T_SID" = "${CODEX_THREAD_ID:-}" ]; }; }; then
     die 3 "the tab on $T_TTY runs the session that called this; it never closes or parks itself"
   fi
