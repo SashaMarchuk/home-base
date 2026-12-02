@@ -34,6 +34,23 @@ def die(code, msg):
     sys.exit(code)
 
 
+def regular(path, what):
+    """Refuse anything but a regular file (no link, no folder) on a real path inside the repo."""
+    root, real = os.path.realpath(ROOT), os.path.realpath(path)
+    if os.path.islink(path) or not os.path.isfile(path) or os.path.commonpath([real, root]) != root:
+        die(1, f"{what} must be a regular file inside the repo, not a link")
+    return path
+
+
+def write(path, text):
+    """Write through a new file in the same folder, then rename it over the old one (never follows a link)."""
+    tmp = path + ".assemble.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
 def parse(path):
     name = os.path.basename(path)
     with open(path, encoding="utf-8") as f:
@@ -83,13 +100,19 @@ def main(argv):
             die(2, "usage: release/assemble [--date YYYY-MM-DD] [--dry-run]")
         i += 1
 
+    if os.path.islink(os.path.join(ROOT, "release")) or os.path.islink(NOTES):
+        die(1, "release/ and release/notes/ must be folders, not links")
     files = sorted(
         os.path.join(NOTES, f) for f in (os.listdir(NOTES) if os.path.isdir(NOTES) else [])
         if f.endswith(".md") and f != "README.md"
     )
     if not files:
         die(1, "no notes in release/notes/; nothing to release")
-    with open(os.path.join(ROOT, "VERSION"), encoding="utf-8") as f:
+    for p in files:
+        regular(p, "release/notes/" + os.path.basename(p))
+    version_path = regular(os.path.join(ROOT, "VERSION"), "VERSION")
+    log_path = regular(os.path.join(ROOT, "CHANGELOG.md"), "CHANGELOG.md")
+    with open(version_path, encoding="utf-8") as f:
         cur = f.read().strip()
     m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", cur)
     if not m:
@@ -109,7 +132,6 @@ def main(argv):
             out += [f"### {sec}", *body, ""]
     section = "\n".join(out)
 
-    log_path = os.path.join(ROOT, "CHANGELOG.md")
     with open(log_path, encoding="utf-8") as f:
         log = f.read()
     if re.search(rf"^## \[{re.escape(new)}\]", log, re.M):
@@ -124,10 +146,8 @@ def main(argv):
     if dry:
         print("release/assemble: dry run; nothing changed")
         return 0
-    with open(log_path, "w", encoding="utf-8") as f:
-        f.write(log)
-    with open(os.path.join(ROOT, "VERSION"), "w", encoding="utf-8") as f:
-        f.write(new + "\n")
+    write(log_path, log)
+    write(version_path, new + "\n")
     for p in files:
         os.remove(p)
     print(f"release/assemble: VERSION is {new}, CHANGELOG.md has its section, the notes are removed. Next:")

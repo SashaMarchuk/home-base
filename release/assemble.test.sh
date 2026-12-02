@@ -39,5 +39,14 @@ mk; printf 'bump: major\n### Changed\n- x\n### Do by hand\n- run y\n' > "$T/b/re
 run "$T/b/release/assemble" --date nonsense
 [ "$RC" = 2 ] && ok || bad "bad date is a usage error"
 
+# Links are refused before anything is written: CHANGELOG.md, VERSION or a note pointing elsewhere.
+mk; printf 'bump: patch\n### Fixed\n- x\n' > "$T/b/release/notes/a.md"; printf 'keep\n' > "$T/target"
+rm "$T/b/CHANGELOG.md"; ln -s "$T/target" "$T/b/CHANGELOG.md"; run "$T/b/release/assemble"
+[ "$RC" = 1 ] && [ "$(cat "$T/target")" = keep ] && [ "$(cat "$T/b/VERSION")" = 1.5.0 ] && ok || bad "a linked CHANGELOG.md is refused"
+mk; printf 'bump: patch\n### Fixed\n- x\n' > "$T/b/release/notes/a.md"; rm "$T/b/VERSION"; printf '1.5.0\n' > "$T/target"; ln -s "$T/target" "$T/b/VERSION"
+run "$T/b/release/assemble"; [ "$RC" = 1 ] && [ "$(cat "$T/target")" = 1.5.0 ] && ok || bad "a linked VERSION is refused"
+mk; printf 'bump: patch\n### Fixed\n- x\n' > "$T/note"; ln -s "$T/note" "$T/b/release/notes/a.md"
+run "$T/b/release/assemble"; [ "$RC" = 1 ] && [ -f "$T/note" ] && [ "$(cat "$T/b/VERSION")" = 1.5.0 ] && ok || bad "a linked note is refused"
+
 echo "release/assemble tests: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
