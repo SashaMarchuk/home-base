@@ -35,8 +35,14 @@ Ask: **whose work is it, and where will its result live?** Not: which words does
 - **one question**: through the surface's ask tool, context first (what the request is and why it fits more than one home, in one line), the fitting homes as options, recommended first. Only when the request holds two separate jobs, add the option "split: one issue in each home"; one job that could belong to either home is never split, the owner picks its one home. Open nothing until the answer.
 - **not mine**: say which home owns it and that a request for it starts in that home's session (or in a home above it). Never open an issue in a parent or a sibling: routing goes down only. Options, through the ask tool: "Stop here; I start it in <that home>" (recommended); then, when that home is a `role=peer` in this home's `home.config`, "Hand it over as a peer (a brief and links only)", otherwise "Stop, and give me a short brief to paste there"; and "Do it here anyway" only when this home's boundary does not exclude the request. The owner's pick of the peer option is the explicit order of the orchestrate skill's section 7 peer hand-off; nothing else is.
 
+## Unit (only for **here**, only when `units.dir` is set)
+No `units.dir` in `home.config` or `.local/config`: skip this section. Otherwise run `scripts/unit list`: one line per unit, `<slug>` and its one sentence from `UNIT.md`. Read nothing else in a unit's folder.
+- Judge as above: the unit whose sentence covers the request. A line `(no sentence yet)` or `(no UNIT.md)` never fits.
+- One unit fits: that unit. None fits: no unit (the issue gets no unit label). Two or more fit: one question through the ask tool, the fitting units as options, recommended first, and "no unit" last.
+- Never make a unit while routing; a new unit is the owner's request (`scripts/unit new <slug>`).
+
 ## Then
-State the result in one line before acting: `route: here`, `route: <repo> (homes.<name>)`, `route: ask <home>|<home>` or `route: not mine, <repo>`.
-- **here**: go on with the request (the `task` skill or orchestrate rule 1: the issue in this home).
+State the result in one line before acting: `route: here`, `route: here, unit <slug>`, `route: <repo> (homes.<name>)`, `route: ask <home>|<home>` or `route: not mine, <repo>`.
+- **here**: go on with the request (the `task` skill or orchestrate rule 1: the issue in this home). With a unit, add `--unit <slug>` to that `scripts/home-log new` call.
 - **hand to it**: orchestrate section 7, steps 1 to 3. The one issue goes there; none here.
 - After an answer to the question: act on it as above.

@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # home-log: the only writer of task state. The GitHub issue is the record.
 #
-#   home-log new --title T (--body B | --body-file F) [--label L]... [--ready | --status NAME | --start]
+#   home-log new --title T (--body B | --body-file F) [--label L]... [--unit SLUG] [--ready | --status NAME | --start]
 #     (--start: open and claim it for this run in one call, exactly as 'start' does; stdout is the number)
+#     (--unit: the task belongs to the unit <units.dir>/SLUG/ of this home (scripts/unit); it gets the label
+#      unit:SLUG, created in the repo when missing, and an open issue with the same title gets it too.
+#      Refused when units.dir is unset, the unit does not exist or --repo names another home)
 #   home-log start <n> [--resume CMD] [--text T]
 #   home-log checkpoint <n> [--text T | --text-file F] [--park | --blocked REASON |
 #                           --delegated OWNER/REPO#M | --handed SESSION_ID] [--question Q] [--clear-question]
@@ -39,7 +42,7 @@ case "$VERB" in
 esac
 
 REPO=$HOME_REPO; RUN_ARG=""; TEXT=""; TEXT_SET=0; RESUME=""; TITLE=""; BODY=""; BODY_SET=0
-LABELS=(); READY=0; STATUS_NEW=""; START=0; HANDED=""; PARK=0; BLOCKED=""; DELEGATED=""; QUESTION=""; CLEARQ=0; REVIEW=0; RELEASE=""
+LABELS=(); UNIT=""; READY=0; STATUS_NEW=""; START=0; HANDED=""; PARK=0; BLOCKED=""; DELEGATED=""; QUESTION=""; CLEARQ=0; REVIEW=0; RELEASE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) REPO=$2; shift 2 ;;
@@ -51,6 +54,7 @@ while [ $# -gt 0 ]; do
     --body) BODY=$2; BODY_SET=1; shift 2 ;;
     --body-file) BODY=$(cat "$2") || die 2 "cannot read $2"; BODY_SET=1; shift 2 ;;
     --label) LABELS+=("$2"); shift 2 ;;
+    --unit) UNIT=$2; shift 2 ;;
     --ready) READY=1; shift ;;
     --status) STATUS_NEW=$2; shift 2 ;;
     --start) START=1; shift ;;
@@ -70,6 +74,14 @@ if [ "$START" = 1 ]; then
   [ "$VERB" = new ] || die 2 "--start belongs to 'new'; use 'home-log start $N'"
   [ "$READY" = 0 ] && [ -z "$STATUS_NEW" ] || die 2 "--start claims the issue; leave out --ready and --status"
   for l in ${LABELS[@]+"${LABELS[@]}"}; do [ "$l" = dreams ] && die 2 "--start cannot claim the standing Dreams issue"; done
+fi
+if [ -n "$UNIT" ]; then
+  [ "$VERB" = new ] || die 2 "--unit belongs to 'new'"
+  [ -n "$(cfg units.dir)" ] || die 2 "--unit needs units: add units.dir=units to home.config"
+  [ "$REPO" = "$HOME_REPO" ] || die 2 "--unit names a unit of this home; a task of another home gets its unit there"
+  case "$UNIT" in ''|-*|*[!abcdefghijklmnopqrstuvwxyz0123456789-]*) die 2 "--unit takes a slug: lower-case letters, digits and -" ;; esac
+  UNITS=$("$HERE/unit" list) || exit 2
+  printf '%s\n' "$UNITS" | cut -f1 | grep -qxF -- "$UNIT" || die 2 "no unit '$UNIT' (scripts/unit list; make it with scripts/unit new $UNIT)"
 fi
 if [ -n "$HANDED" ]; then
   [ "$VERB" = checkpoint ] || die 2 "--handed belongs to 'checkpoint'"
@@ -233,11 +245,20 @@ new)
   st=status:inbox; [ "$READY" = 1 ] && st=status:ready
   [ -n "$STATUS_NEW" ] && st="status:${STATUS_NEW#status:}"
   for l in ${LABELS[@]+"${LABELS[@]}"}; do [ "$l" = dreams ] && st=""; done   # the standing Dreams issue is not a task
+  if [ -n "$UNIT" ]; then   # the unit's label, made once per repo; an existing label keeps its colour
+    ul="unit:$UNIT"
+    if ! gh_api --paginate "repos/$REPO/labels?per_page=100" --jq '.[].name' | grep -qxF -- "$ul"; then
+      gh label create "$ul" --repo "$REPO" --color c2e0c6 --description "Unit $UNIT: its UNIT.md says what belongs to it" >/dev/null 2>&1 ||
+        gh_api --paginate "repos/$REPO/labels?per_page=100" --jq '.[].name' | grep -qxF -- "$ul" || die 6 "cannot create the label $ul in $REPO"
+    fi
+    LABELS+=("$ul")
+  fi
   # Safe to repeat: an open issue with exactly this title is returned, not duplicated.
   EXIST=$(gh api "repos/$REPO/issues?state=open&per_page=100" | jq -r --arg t "$TITLE" '[.[] | select(has("pull_request") | not) | select(.title == $t)][0].number // empty') || exit 6
   if [ -n "$EXIST" ]; then
     echo "home-log: an open issue with this title exists: #$EXIST (not created again)" >&2; echo "$EXIST"
     N=$EXIST
+    [ -n "$UNIT" ] && add_label "unit:$UNIT"
   else
     args=(-X POST "repos/$REPO/issues" -f "title=$TITLE" -f "body=$BODY")
     [ -n "$st" ] && args+=(-f "labels[]=$st")

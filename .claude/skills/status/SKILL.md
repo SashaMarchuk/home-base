@@ -1,13 +1,13 @@
 ---
 name: status
-description: Short, plain status of this home and its related homes in one view. Use when the owner asks "status", "what's going on", "what needs me", "what's running", "what can I close", "what is frozen", or at the start of orchestration.
+description: Short, plain status of this home and its related homes in one view. Use when the owner asks "status", "what's going on", "what needs me", "what's running", "what can I close", "what is frozen", "status by unit", or at the start of orchestration.
 ---
 
 # status
 
 Read only: the status itself writes nothing, and uses no tool beyond `scripts/home-status`, `gh` reads and the files of the homes. The request's own issue (rule 1) is opened and finished by the orchestrator around it, not by this skill.
 
-1. Run `scripts/home-status --all`: this home, then every related home whose role is `child` or `peer` (`homes.*` in `home.config`); add `--home <name>` for a parent the owner asks about. One block per home: its open issues by state (`question` lines carry that home's own owner label, read from its clone's `home.config`), then its sessions from that home's `.local/registry.json` (`live`, `lost`, `stopped?`, `starting`). It reads only, through each home's own `gh.config_dir`, and never switches an account. A line `issues: cannot read <repo>` is said as such, never as zero.
+1. Run `scripts/home-status --all`: this home, then every related home whose role is `child` or `peer` (`homes.*` in `home.config`); add `--home <name>` for a parent the owner asks about. One block per home: its open issues by state (`question` lines carry that home's own owner label, read from its clone's `home.config`), then its sessions from that home's `.local/registry.json` (`live`, `lost`, `stopped?`, `starting`). It reads only, through each home's own `gh.config_dir`, and never switches an account. A line `issues: cannot read <repo>` is said as such, never as zero. When the owner asks for the status by unit, add `--by-unit`: each home's issues come under `-- unit <slug>` lines (their `unit:<slug>` labels), then `-- no unit`; keep that grouping inside each group below.
 2. A task started in a related home is shown like one handed there: the owning home's issue is the only record. Read context from that home's issues and wiki by link; never copy it here.
 3. Per repo, one read for an open Dreams PR: `gh api "repos/<repo>/issues?state=open&labels=dreams" --jq '.[] | select(.pull_request) | [.number, .title] | @tsv'`.
 4. Issues labelled `dreams` are already skipped (an open PR labelled `dreams` goes under **Needs you**: its proposals wait for the owner's review). Group, in this order, one line per issue (`<home name>#<n> <title>`, plus why when it needs the owner):

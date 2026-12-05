@@ -121,6 +121,17 @@ If you edited a base-owned file anyway, an update keeps your edit: it merges it 
 
 This merge runs from the release you update from onwards: a home still on a release before 1.6.0 takes the update with its old command, which saves the edits as a patch instead. To merge on that first update, run the new command once from the release itself: `git fetch base 'refs/tags/v1.6.0:refs/base-tags/v1.6.0' && bash <(git show refs/base-tags/v1.6.0:scripts/base-update) 1.6.0`.
 
+## Units (optional)
+
+A home can split its work into units: parts of its domain, one folder each. It is off until `home.config` holds `units.dir=units`; without that line nothing changes.
+
+- `scripts/unit new <slug>` makes `units/<slug>/` with `UNIT.md`. Write one sentence there: what the unit is and what belongs to it. `--from <folder>` copies a folder of your own as the start (your template: notes, checklists, anything).
+- `scripts/unit list` prints each unit with its sentence. The `route` skill reads these lines to pick the unit of a request; two fits are one question.
+- `scripts/home-log new --unit <slug>` gives the task the label `unit:<slug>` (made in the repo when missing).
+- `scripts/home-status --by-unit` groups the open issues by unit.
+
+The base reads only `UNIT.md`, and only its sentence. What else a unit holds, and how you keep it, is yours.
+
 ## Recommendations
 
 Some rules of the base are habits of work, not safety rules: the length of the final message, tab titles next to session ids, re-checking an action the owner was asked to do, review pages for approvals and others. They are recommendations: `recommendations.md` lists them, and each is marked `[rec: <id>]` where it is written. Turn one off or on with `rec.<id>=off` or `rec.<id>=on` in `home.config` (or `.local/config` for one machine); a key that is not set follows `rec.default`, and with that unset too, the recommendation is on, so a home made before 1.6.0 works as before. A new home made with `configure` is asked which ones it wants and turns on only those (`rec.default=off`). The session-start report names the ones that are off.
@@ -145,7 +156,7 @@ Git holds links and knowledge only. Never commit secrets or tokens, personal val
 |---|---|
 | `CLAUDE.md` | base block (rules, where things live), a fixed four-line buffer, then your home section |
 | `.claude/skills/` | `orchestrate`, `task`, `status`, `wiki`, `decide`, `configure`, `dreams`, `base-update` (`.agents/skills` is the same folder, for Codex) |
-| `scripts/` | `home-log`, `home-sweep`, `home-status`, `labels`, `limits`, `configure`, `base-update`, `voice-collect`, `checks/run`, `hooks/`, `term/term.sh`, `tests/` |
+| `scripts/` | `home-log`, `home-sweep`, `home-status`, `labels`, `limits`, `configure`, `base-update`, `unit`, `voice-collect`, `checks/run`, `hooks/`, `term/term.sh`, `tests/` |
 | `.codex/` | `hooks.json`: the same hooks for Codex (the home's own `config.toml` sits beside it) |
 | `templates/` | the files `configure` writes into a home |
 | `base.manifest` | which paths the base owns and which stay in the base only |

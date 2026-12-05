@@ -38,7 +38,8 @@ Text marked `[rec: <id>]` is a recommendation, not a hard rule (the list: `recom
 | Settings: repo, tracker, board, labels, homes, limits, proactivity, dreams | `home.config` (committed), `.local/config` (this machine, overrides) |
 | The tree of homes: each home's domain, what belongs there and what does not (the same copy in every home) | `home-tree.md` (the home's own; template `templates/home-tree.md`) |
 | How to work: orchestrate, route, task, status, wiki, decide, configure, dreams, base-update | `.claude/skills/` (`.agents/skills` is the same folder) |
-| Record of work, sweep, combined status, labels, limits, base updates, checks, terminal helpers, voice transcripts | `scripts/` (`home-log`, `home-sweep`, `home-status`, `labels`, `limits`, `base-update`, `checks/run`, `term/term.sh`, `voice-collect`) |
+| Record of work, sweep, combined status, labels, limits, base updates, checks, terminal helpers, voice transcripts, units | `scripts/` (`home-log`, `home-sweep`, `home-status`, `labels`, `limits`, `base-update`, `checks/run`, `term/term.sh`, `voice-collect`, `unit`) |
+| Units (optional, when `units.dir` is set): one folder per part of the domain, its one sentence in `UNIT.md` | `<units.dir>/<slug>/` (the rest of the folder is the home's own) |
 | Knowledge: projects, systems, people, how-tos | `wiki/` (start at `wiki/index.md`) |
 | The owner's decisions, verbatim | `DECISIONS.md` (append-only) |
 | Codex hooks and settings | `.codex/` (`hooks.json` from the base; `config.toml` the home's own) |
