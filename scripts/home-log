@@ -79,6 +79,7 @@ if [ -n "$UNIT" ]; then
   [ "$VERB" = new ] || die 2 "--unit belongs to 'new'"
   [ -n "$(cfg units.dir)" ] || die 2 "--unit needs units: add units.dir=units to home.config"
   [ "$REPO" = "$HOME_REPO" ] || die 2 "--unit names a unit of this home; a task of another home gets its unit there"
+  case "$UNIT" in ''|-*|*[!abcdefghijklmnopqrstuvwxyz0123456789-]*) die 2 "--unit takes a slug: lower-case letters, digits and -" ;; esac
   UNITS=$("$HERE/unit" list) || exit 2
   printf '%s\n' "$UNITS" | cut -f1 | grep -qxF -- "$UNIT" || die 2 "no unit '$UNIT' (scripts/unit list; make it with scripts/unit new $UNIT)"
 fi

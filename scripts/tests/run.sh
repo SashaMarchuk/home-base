@@ -336,6 +336,8 @@ sessions: none open" ] && ok || bad "with no unit label --by-unit must print as 
   expect "unit list with no unit yet" 0 "$UN" list
   [ -z "$("$UN" list)" ] && ok || bad "unit list must print nothing before the first unit"
   for s in Shop -x "a/b" ".." "$(printf 'a%.0s' $(seq 46))"; do expect "unit new refuses slug '$s'" 2 "$UN" new "$s"; done
+  expect "unit new refuses a slug with a newline" 2 "$UN" new "$(printf 'ok\n/../../escaped')"
+  [ ! -e "$U/escaped" ] && [ ! -e "$T/escaped" ] && ok || bad "a slug with a newline must write nothing"
   expect "unit new" 0 "$UN" new shop
   expect "unit new twice" 3 "$UN" new shop
   mkdir -p "$T/tpl/notes"; printf '\nGoods we sell online.\nmore\n' > "$T/tpl/UNIT.md"; printf 'n\n' > "$T/tpl/notes/a.md"
@@ -369,6 +371,7 @@ sessions: none open" ] && ok || bad "with no unit label --by-unit must print as 
   tail -n +"$((before + 1))" "$GH_STUB_DIR/calls.log" | grep -q '"label", "create"' && bad "an existing unit label must not be created again" || ok
   "$HL" new --title "Menu" --body x --unit shop >/dev/null 2>&1
   [ "$(gh api "repos/test/un/issues/$n" --jq '[.labels[].name]|sort|join(",")')" = "status:ready,unit:cafe,unit:shop" ] && ok || bad "an open issue with the same title must get the unit label"
+  expect "--unit with a newline" 2 "$HL" new --title "Nope" --body x --unit "$(printf 'cafe\n/../x')"
   expect "--unit of no unit" 2 "$HL" new --title "Nope" --body x --unit nope
   expect "--unit with a link unit" 2 "$HL" new --title "Nope" --body x --unit linked
   expect "--unit for another home" 2 "$HL" new --repo test/other --title "Nope" --body x --unit cafe

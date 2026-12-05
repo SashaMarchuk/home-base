@@ -20,7 +20,10 @@ HERE=$(cd "$(dirname "$0")" && pwd -P)
 
 PLACEHOLDER="Replace this line with one sentence"
 die() { local c=$1; shift; echo "unit: $*" >&2; exit "$c"; }
-valid_slug() { [ ${#1} -le 45 ] && printf '%s' "$1" | grep -Eqx '[a-z0-9][a-z0-9-]*'; }
+valid_slug() { # the whole argument, in bash (grep -x would pass one good line of a multi-line value)
+  case "$1" in ''|-*|*[!abcdefghijklmnopqrstuvwxyz0123456789-]*) return 1 ;; esac
+  [ ${#1} -le 45 ]
+}
 # units_root: the absolute folder of the units, or exit 2 when units are off or units.dir leaves the home
 units_root() {
   local d; d=$(cfg units.dir)
