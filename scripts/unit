@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# unit: the optional units of a home, one folder each under units.dir (home.config).
+#   scripts/unit new <slug> [--from <template folder>]
+#   scripts/unit list
+# Off until home.config (or .local/config) holds units.dir=<folder inside the home>, e.g. units.dir=units.
+# A unit is <units.dir>/<slug>/ with UNIT.md: one sentence, what the unit is and what belongs to it.
+# The route skill reads those sentences to pick the unit; the rest of the folder is the home's own and
+# the base never reads it. A task of a unit carries the label unit:<slug> (home-log new --unit <slug>).
+#   new   makes <units.dir>/<slug>/. --from copies every file of that folder into it (no links allowed);
+#         without UNIT.md there, a UNIT.md with a line to replace is written. Never touches an existing unit.
+#   list  one line per unit, by slug: "<slug>\t<the first non-empty line of its UNIT.md>",
+#         "<slug>\t(no sentence yet)" while that line is empty or still the one 'new' wrote,
+#         or "<slug>\t(no UNIT.md)". Links are skipped. Prints nothing when there is no unit yet.
+# Slug: lower-case letters, digits and "-", starting with a letter or digit, at most 45 characters
+# (the label unit:<slug> stays within GitHub's 50).
+# Exit: 0 ok, 2 usage, units off or an invalid slug, folder or template, 3 the unit exists.
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+. "$HERE/lib/config"
+
+PLACEHOLDER="Replace this line with one sentence"
+die() { local c=$1; shift; echo "unit: $*" >&2; exit "$c"; }
+valid_slug() { [ ${#1} -le 45 ] && printf '%s' "$1" | grep -Eqx '[a-z0-9][a-z0-9-]*'; }
+# units_root: the absolute folder of the units, or exit 2 when units are off or units.dir leaves the home
+units_root() {
+  local d; d=$(cfg units.dir)
+  [ -n "$d" ] || die 2 "units are off: add units.dir=units to home.config"
+  case "/$d/" in /|*/../*|*/./*|//*) die 2 "units.dir must be a folder inside the home, like units (got '$d')" ;; esac
+  printf '%s/%s\n' "$HOME_ROOT" "${d%/}"
+}
+
+[ $# -ge 1 ] || die 2 "usage: unit new <slug> [--from <folder>] | unit list"
+VERB=$1; shift
+case "$VERB" in
+new)
+  [ $# -ge 1 ] || die 2 "new needs a slug"
+  SLUG=$1; shift; FROM=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --from) [ $# -ge 2 ] || die 2 "--from needs a folder"; FROM=$2; shift 2 ;;
+      *) die 2 "unknown option '$1'" ;;
+    esac
+  done
+  valid_slug "$SLUG" || die 2 "slug must be lower-case letters, digits and -, at most 45 characters (got '$SLUG')"
+  ROOT=$(units_root) || exit 2
+  [ ! -L "$ROOT" ] || die 2 "units.dir is a link; make it a folder"
+  DST="$ROOT/$SLUG"
+  [ -e "$DST" ] || [ -L "$DST" ] && die 3 "unit $SLUG exists ($DST)"
+  if [ -n "$FROM" ]; then
+    case "$FROM" in /*) ;; *) FROM="$PWD/$FROM" ;; esac
+    [ -d "$FROM" ] && [ ! -L "$FROM" ] || die 2 "--from must be a folder (got '$FROM')"
+    FROM=$(cd "$FROM" && pwd -P) || die 2 "cannot read --from"
+    RREAL=$(mkdir -p "$ROOT" && cd "$ROOT" && pwd -P) || die 2 "cannot make $ROOT"
+    case "$RREAL/$SLUG/" in "$FROM"/*) die 2 "--from must not hold the new unit's folder" ;; esac
+    [ -z "$(find "$FROM" -type l -print -quit)" ] || die 2 "--from holds a link; links are not copied"
+    [ -z "$(find "$FROM" ! -type d ! -type f -print -quit)" ] || die 2 "--from holds something that is not a file or folder"
+  fi
+  mkdir -p "$DST" || die 2 "cannot make $DST"
+  if [ -n "$FROM" ]; then
+    cp -R "$FROM/." "$DST/" || { rm -rf "$DST"; die 2 "cannot copy $FROM"; }
+  fi
+  [ -f "$DST/UNIT.md" ] || printf '%s\n' "$PLACEHOLDER: what $SLUG is and what belongs to it." > "$DST/UNIT.md"
+  echo "unit: made ${DST#"$HOME_ROOT"/}; write its one sentence in UNIT.md"
+  ;;
+list)
+  [ $# -eq 0 ] || die 2 "list takes no arguments"
+  ROOT=$(units_root) || exit 2
+  [ -d "$ROOT" ] || exit 0
+  for d in "$ROOT"/*/; do
+    [ -d "$d" ] && [ ! -L "${d%/}" ] || continue
+    s=$(basename "$d"); valid_slug "$s" || continue
+    line=""
+    [ -f "$d/UNIT.md" ] && line=$(awk 'NF { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); print; exit }' "$d/UNIT.md")
+    case "$line" in "$PLACEHOLDER"*) line="(no sentence yet)" ;; esac
+    [ -f "$d/UNIT.md" ] || line="(no UNIT.md)"
+    printf '%s\t%s\n' "$s" "${line:-(no sentence yet)}"
+  done
+  ;;
+*) die 2 "unknown verb '$VERB' (new | list)" ;;
+esac

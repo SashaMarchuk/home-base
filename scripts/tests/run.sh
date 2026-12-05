@@ -318,6 +318,70 @@ $out"
   rm -f "$P/.local/config" "$K/.local/config"
 fi
 
+# ---------------------------------------------------------------- units (optional, off without units.dir)
+if sel units; then
+  U="$T/un"; mkhome "$U" test/un; UN="$U/scripts/unit"; HL="$U/scripts/home-log"; HS="$U/scripts/home-status"
+  # off: no units.dir changes nothing
+  expect "unit list with units off" 2 "$UN" list
+  expect "unit new with units off" 2 "$UN" new shop
+  expect "home-log --unit with units off" 2 "$HL" new --title "Off" --body x --unit shop
+  [ "$(gh api 'repos/test/un/issues?state=all' --jq length)" = 0 ] && ok || bad "a refused --unit must open no issue"
+  "$HL" new --title "Plain" --body x --ready >/dev/null
+  a=$("$HS"); b=$("$HS" --by-unit)
+  [ "$a" = "$b" ] && [ "$a" = "== this test/un (this home)
+ready #1 Plain
+sessions: none open" ] && ok || bad "with no unit label --by-unit must print as without it: '$b'"
+  # on
+  printf 'units.dir=units\n' >> "$U/home.config"
+  expect "unit list with no unit yet" 0 "$UN" list
+  [ -z "$("$UN" list)" ] && ok || bad "unit list must print nothing before the first unit"
+  for s in Shop -x "a/b" ".." "$(printf 'a%.0s' $(seq 46))"; do expect "unit new refuses slug '$s'" 2 "$UN" new "$s"; done
+  expect "unit new" 0 "$UN" new shop
+  expect "unit new twice" 3 "$UN" new shop
+  mkdir -p "$T/tpl/notes"; printf '\nGoods we sell online.\nmore\n' > "$T/tpl/UNIT.md"; printf 'n\n' > "$T/tpl/notes/a.md"
+  expect "unit new --from" 0 "$UN" new cafe --from "$T/tpl"
+  [ -f "$U/units/cafe/notes/a.md" ] && cmp -s "$T/tpl/UNIT.md" "$U/units/cafe/UNIT.md" && ok || bad "--from must copy the whole folder"
+  expect "--from holding the new unit" 2 "$UN" new loop --from "$U/units"
+  [ ! -e "$U/units/loop" ] && ok || bad "a refused --from must make no folder"
+  ln -s /etc "$T/tpl/link"; expect "--from with a link" 2 "$UN" new linked --from "$T/tpl"; rm "$T/tpl/link"
+  expect "--from that is not a folder" 2 "$UN" new nofolder --from "$T/tpl/UNIT.md"
+  mkdir -p "$U/units/bare"; ln -s "$T/tpl" "$U/units/linked"
+  [ "$("$UN" list)" = "$(printf 'bare\t(no UNIT.md)\ncafe\tGoods we sell online.\nshop\t(no sentence yet)')" ] && ok || bad "unit list: $("$UN" list)"
+  for d in /abs ../out a/../b .; do
+    printf 'units.dir=%s\n' "$d" > "$U/.local/config"; expect "units.dir '$d' outside the home" 2 "$UN" list
+  done
+  rm -f "$U/.local/config"
+  # home-log --unit
+  before=$(wc -l < "$GH_STUB_DIR/calls.log")
+  n=$("$HL" new --title "Menu" --body x --ready --unit cafe)
+  [ "$(gh api "repos/test/un/issues/$n" --jq '[.labels[].name]|sort|join(",")')" = "status:ready,unit:cafe" ] && ok || bad "--unit must label the issue unit:cafe"
+  tail -n +"$((before + 1))" "$GH_STUB_DIR/calls.log" | grep -q '"label", "create", "unit:cafe"' && ok || bad "--unit must create a missing label"
+  tail -n +"$((before + 1))" "$GH_STUB_DIR/calls.log" | grep -q -- '--force' && bad "the unit label is never created with --force" || ok
+  before=$(wc -l < "$GH_STUB_DIR/calls.log")
+  "$HL" new --title "Tables" --body x --unit cafe >/dev/null
+  tail -n +"$((before + 1))" "$GH_STUB_DIR/calls.log" | grep -q '"label", "create"' && bad "an existing unit label must not be created again" || ok
+  "$HL" new --title "Menu" --body x --unit shop >/dev/null 2>&1
+  [ "$(gh api "repos/test/un/issues/$n" --jq '[.labels[].name]|sort|join(",")')" = "status:ready,unit:cafe,unit:shop" ] && ok || bad "an open issue with the same title must get the unit label"
+  expect "--unit of no unit" 2 "$HL" new --title "Nope" --body x --unit nope
+  expect "--unit with a link unit" 2 "$HL" new --title "Nope" --body x --unit linked
+  expect "--unit for another home" 2 "$HL" new --repo test/other --title "Nope" --body x --unit cafe
+  expect "--unit on start" 2 "$HL" start 1 --unit cafe
+  [ "$(gh api 'repos/test/un/issues?state=all' --jq length)" = 3 ] && ok || bad "refused --unit calls must open no issue"
+  # home-status --by-unit
+  exp="== this test/un (this home)
+-- unit cafe
+ready #2 Menu
+inbox #3 Tables
+-- unit shop
+ready #2 Menu
+-- no unit
+ready #1 Plain
+sessions: none open"
+  [ "$("$HS" --by-unit)" = "$exp" ] && ok || bad "home-status --by-unit: got
+$("$HS" --by-unit)"
+  "$HS" | grep -q '^-- ' && bad "without --by-unit no grouping" || ok
+fi
+
 # ---------------------------------------------------------------- voice transcript
 if sel voice; then
   VC="$SRC/scripts/voice-collect"; FX="$SRC/scripts/tests/fixtures/voice-rollout.jsonl"

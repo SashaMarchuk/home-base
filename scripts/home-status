@@ -3,6 +3,10 @@
 #   scripts/home-status                this home only
 #   scripts/home-status --all          this home, then every related home whose role is child or peer
 #   scripts/home-status --home <name>  this home, then the related home <name> (any role, a parent included)
+#   --by-unit (with any of the above)  each home's issue lines grouped by their unit:<slug> labels (units.dir,
+#                                      scripts/unit): "-- unit <slug>" per unit by slug, then "-- no unit"; an
+#                                      issue with two unit labels is listed under both. A home with no unit
+#                                      label on an open issue prints as without it.
 # Per home it prints:
 #   == <name> <repo> (<role>)          "== this <repo> (this home)" for this home
 #   question #<n> <title>              open issue with that home's owner label (labels.needs_owner)
@@ -28,13 +32,14 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 . "$HERE/lib/config"
 
-usage() { echo "usage: home-status [--all | --home <name>]..." >&2; exit 2; }
-ALL=0; NAMES=()
+usage() { echo "usage: home-status [--all | --home <name>]... [--by-unit]" >&2; exit 2; }
+ALL=0; NAMES=(); BYUNIT=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --all) ALL=1; shift ;;
+    --by-unit) BYUNIT=true; shift ;;
     --home) [ $# -ge 2 ] || usage; NAMES+=("$2"); shift 2 ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) usage ;;
   esac
 done
@@ -56,7 +61,7 @@ issues_of() { # issues_of <repo> <owner label>: one line per open issue, or "iss
      ! raw=$(printf '%s' "$raw" | jq -s 'add // []' 2>/dev/null); then
     echo "issues: cannot read $1"; return 0
   fi
-  printf '%s' "$raw" | jq -r --arg q "$2" '
+  printf '%s' "$raw" | jq -r --arg q "$2" --argjson byunit "$BYUNIT" '
     def kind: [.labels[].name] as $l
       | if ($l | index($q)) then "question"
         elif ($l | index("status:blocked")) then "blocked"
@@ -70,9 +75,14 @@ issues_of() { # issues_of <repo> <owner label>: one line per open issue, or "iss
         else "open" end;
     def rank: {"question":0,"blocked":1,"claimed":2,"frozen":3,"parked":4,"review":5,"delegated":6,"ready":7,"inbox":8,"open":9}[.];
     [.[] | select(has("pull_request") | not) | select([.labels[].name] | index("dreams") | not)
-      | {k: kind, n: .number, t: (.title | gsub("[\r\n\t]"; " "))}]
-    | if length == 0 then "issues: none open"
-      else sort_by((.k | rank), .n) | .[] | "\(.k) #\(.n) \(.t)" end'
+      | {k: kind, n: .number, t: (.title | gsub("[\r\n\t]"; " ")),
+         u: [.labels[].name | select(startswith("unit:")) | .[5:] | gsub("[\r\n\t ]"; "") | select(length > 0)] | unique}]
+    | def line: "\(.k) #\(.n) \(.t)";
+      if length == 0 then "issues: none open"
+      elif $byunit and ([.[].u[]] | length > 0) then sort_by((.k | rank), .n) as $all
+        | (([$all[].u[]] | unique)[] as $s | "-- unit \($s)", ($all[] | select(.u | index($s)) | line)),
+          ([$all[] | select(.u == [])] | if length > 0 then "-- no unit", (.[] | line) else empty end)
+      else sort_by((.k | rank), .n) | .[] | line end'
 }
 
 sessions_of() { # sessions_of <home root>
