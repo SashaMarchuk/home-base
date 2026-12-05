@@ -26,7 +26,15 @@ units_root() {
   local d; d=$(cfg units.dir)
   [ -n "$d" ] || die 2 "units are off: add units.dir=units to home.config"
   case "/$d/" in /|*/../*|*/./*|//*) die 2 "units.dir must be a folder inside the home, like units (got '$d')" ;; esac
-  printf '%s/%s\n' "$HOME_ROOT" "${d%/}"
+  local p="$HOME_ROOT" part rest="${d%/}"
+  while [ -n "$rest" ]; do   # no link anywhere on the way: the folder stays inside the home
+    part=${rest%%/*}; [ "$part" = "$rest" ] && rest="" || rest=${rest#*/}
+    [ -n "$part" ] || continue
+    p="$p/$part"
+    [ ! -L "$p" ] || die 2 "units.dir must not pass through a link ($p)"
+    [ -e "$p" ] && [ ! -d "$p" ] && die 2 "units.dir must be a folder ($p is not)"
+  done
+  printf '%s\n' "$p"
 }
 
 [ $# -ge 1 ] || die 2 "usage: unit new <slug> [--from <folder>] | unit list"

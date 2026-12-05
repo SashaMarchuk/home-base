@@ -350,7 +350,14 @@ sessions: none open" ] && ok || bad "with no unit label --by-unit must print as 
   for d in /abs ../out a/../b .; do
     printf 'units.dir=%s\n' "$d" > "$U/.local/config"; expect "units.dir '$d' outside the home" 2 "$UN" list
   done
-  rm -f "$U/.local/config"
+  mkdir -p "$T/outside"; ln -s "$T/outside" "$U/alias"
+  for d in alias/units alias; do
+    printf 'units.dir=%s\n' "$d" > "$U/.local/config"
+    expect "units.dir '$d' through a link: new" 2 "$UN" new escaped
+    expect "units.dir '$d' through a link: list" 2 "$UN" list
+  done
+  [ -z "$(ls -A "$T/outside")" ] && ok || bad "a link in units.dir must write nothing outside the home"
+  rm -f "$U/.local/config" "$U/alias"
   # home-log --unit
   before=$(wc -l < "$GH_STUB_DIR/calls.log")
   n=$("$HL" new --title "Menu" --body x --ready --unit cafe)
