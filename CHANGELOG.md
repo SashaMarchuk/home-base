@@ -4,6 +4,11 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.7.0] - 2026-12-06
+
+### Added
+- Units, optional and off until `home.config` holds `units.dir=units`: parts of a home's domain, one folder each, `<units.dir>/<slug>/UNIT.md` holding one sentence of what the unit is and what belongs to it. `scripts/unit new <slug> [--from <folder>]` makes one (copying a template folder of the home's own) and `scripts/unit list` prints each with its sentence. `scripts/home-log new --unit <slug>` labels the task `unit:<slug>` (the label is made when missing), `scripts/home-status --by-unit` groups the open issues by unit, and the `route` skill picks the unit of a request that stays in this home from the sentences. The base reads nothing else in a unit's folder: people, channels or checklists belong to a home's own template (HOME-503, HOME-504, HOME-505, HOME-506).
+
 ## [1.6.0] - 2026-12-02
 
 ### Added
