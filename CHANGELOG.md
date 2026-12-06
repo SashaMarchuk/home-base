@@ -4,6 +4,11 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.7.1] - 2026-12-06
+
+### Fixed
+- `term.sh send --relay` names a checkbox dialog (a question with several choices, rows like `1. [ ] Apple`): it says only the owner answers it, in that tab, and types nothing. Before, it said the dialog had no free-text row. It still never picks a listed option (home#159).
+
 ## [1.7.0] - 2026-12-06
 
 ### Added
