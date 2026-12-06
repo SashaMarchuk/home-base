@@ -101,7 +101,8 @@
 #    the recorded issue is set only after the park or close check on that issue succeeded
 # 16 send --relay types the owner's own words into the free-text row of the dialog open on that tab
 #    (picked by its number, as the login poke does), checks they show on screen, then presses Enter;
-#    it refuses when no dialog or no free-text row is open and never picks a listed option
+#    it refuses when no dialog or no free-text row is open and never picks a listed option; a checkbox
+#    dialog (rows "N. [ ] label") is refused too: only the owner answers it, in that tab
 # 17 send --cancel-dialog presses Esc once on a dialog open on that tab (when the owner says to
 #    dismiss it) and checks that the dialog closed
 # 18 close and park refuse the session that runs the call; after the session's process is gone they TERM its own
@@ -571,6 +572,13 @@ dialog_question() { # dialog_question <screen> -> the question text above the fi
       out = ""; for (i = st; i < o; i++) { s = trim(L[i]); if (s != "") out = (out == "" ? s : out " " s) }
       print out
     }'
+}
+
+is_checkbox_dialog() { # is_checkbox_dialog <screen>: rc 0 when the options are checkboxes ("1. [ ] Apple")
+  printf '%s\n' "$1" | LC_ALL=C awk -v P="$PROMPT" '
+    { s = $0; sub(/^[ \t]+/, "", s); if (index(s, P) == 1) s = substr(s, length(P) + 1); sub(/^[ \t]+/, "", s)
+      if (s ~ /^[0-9]+\.[ \t]+\[[^]]*\]/) f = 1 }
+    END { exit !f }'
 }
 
 freetext_row() { # freetext_row <screen> -> number of the dialog row that takes free text
@@ -1220,6 +1228,7 @@ send_relay() { # send_relay <target> <words>: the owner's own words into an open
   need_helpers; resolve "$1"
   scr=$(screen_now)
   has_dialog "$scr" || die 3 "no dialog is open on $T_TTY; nothing relayed"
+  is_checkbox_dialog "$scr" && die 3 "the dialog on $T_TTY is a checkbox dialog; only the owner answers it, in that tab; nothing relayed"
   row=$(freetext_row "$scr") || die 3 "the dialog on $T_TTY has no free-text row; nothing relayed (a listed option is never picked)"
   answer_freetext dialog_row "$row" "$2" || die 3 "the free-text row of the dialog on $T_TTY changed; nothing relayed"
   echo "RELAYED $T_TTY (free-text row $row)"
