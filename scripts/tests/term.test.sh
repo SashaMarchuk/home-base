@@ -288,6 +288,14 @@ reset; new_tab; dialog 0 "Which branch should I use?"
 check "r16 no free-text row -> refused" [ "$(rc_of ts send "$TTY" --relay "release")" = 3 ]
 check "r16 nothing typed without a free-text row" [ -z "$(keys)" ]
 check "r16 no option picked" [ ! -f "$(tabdir "$TTY")/answered" ]
+reset; new_tab; D=$(tabdir "$TTY")   # the screen of a real multiSelect question, as captured
+printf '%s\n' '←  ☐ Fruits  ✔ Submit  →' '' 'Which fruits?' '' '❯ 1. [ ] Apple' '         Apple' '  2. [ ] Pear' \
+  '         Pear' '  3. [ ] Type something' '     Submit' '  4. Chat about this' '' \
+  'Enter to select · ↑/↓ to navigate · Esc to cancel' > "$D/dialog"
+check "r16 checkbox dialog -> refused" [ "$(rc_of ts send "$TTY" --relay "Pear and plums")" = 3 ]
+check "r16 refusal says the owner answers a checkbox dialog in the tab" grep -q "checkbox dialog; only the owner answers it, in that tab" "$T/err"
+check "r16 nothing typed into a checkbox dialog" [ -z "$(keys)" ]
+check "r16 nothing answered in a checkbox dialog" [ ! -f "$D/answered" ]
 reset; new_tab
 check "r16 no dialog -> refused" [ "$(rc_of ts send "$TTY" --relay "release")" = 3 ]
 check "r16 nothing typed without a dialog" [ -z "$(keys)" ]
