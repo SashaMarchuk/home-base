@@ -502,6 +502,10 @@ MOVE ttyr1 $S1 group Orch: window w5 -> new (window w5 also holds g2)" ]
 printf Orch > "$(tabdir ttyr3)/place"
 check "regroup tagged: the other home's orchestrator shares the window" [ "$(rc_of ts regroup --dry-run; cat "$T/out")" = "0
 every registered tab is in its group's window" ]
+echo 1 > "$TERM_FAKE_DIR/tags-ok-reads"
+check "regroup: one tag read is used for the whole plan (a later failing read changes nothing)" [ "$(rc_of ts regroup --dry-run; cat "$T/out")" = "0
+every registered tab is in its group's window" ]
+rm -f "$TERM_FAKE_DIR/tags-ok-reads"
 check "survey: the tag gives the foreign tab its place" [ "$(ts survey --json | jq -r 'select(.tty == "ttyr3") | .place + " " + .tag')" = "Orch Orch" ]
 check "survey: a tag never overrides this home's own entry" [ "$(printf g2 > "$(tabdir ttyr2)/place"; ts survey --json | jq -r 'select(.tty == "ttyr2") | .place')" = g1 ]
 # tags that cannot be read: nothing is planned, nothing moves

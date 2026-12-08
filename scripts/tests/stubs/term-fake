@@ -202,9 +202,14 @@ be_titles() { # the tab's file "title" (none: an empty title)
   done
 }
 
-be_tags() { # the tab's file "place" (the user.home_place tag); $TERM_FAKE_DIR/tags-fail: unreadable
-  local d
+be_tags() { # the tab's file "place" (the user.home_place tag); $TERM_FAKE_DIR/tags-fail: unreadable;
+  # $TERM_FAKE_DIR/tags-ok-reads: that many reads work, then every read fails
+  local d n
   [ -f "$TERM_FAKE_DIR/tags-fail" ] && return 1
+  if [ -f "$TERM_FAKE_DIR/tags-ok-reads" ]; then   # this many reads work, every later one fails
+    n=$(cat "$TERM_FAKE_DIR/tags-ok-reads"); [ "$n" -gt 0 ] || return 1
+    echo $((n - 1)) > "$TERM_FAKE_DIR/tags-ok-reads"
+  fi
   for d in "$TERM_FAKE_DIR"/tabs/*; do
     [ -f "$d/place" ] || continue
     [ "$(cat "$d/mode" 2>/dev/null)" = closed ] && continue

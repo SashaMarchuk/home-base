@@ -422,7 +422,8 @@ cmd_regroup() {
   done
   need_helpers
   # without the place tags another home's tabs would count by their folders: plan nothing rather than plan wrong
-  retry_read be_tags >/dev/null || die 4 "the place tags cannot be read; nothing planned (run regroup again)"
+  SURVEY_TAGS=$(retry_read be_tags) || die 4 "the place tags cannot be read; nothing planned (run regroup again)"
+  SURVEY_TAGS_READ=1
   rows=$(survey_json)
   # The tabs that move: registered live tabs of this home; with --all every live claude or codex tab, placed by its
   # registry entry, else by the place tag another home's term.sh gave it, else by its folder's group.

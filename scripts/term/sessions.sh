@@ -501,7 +501,8 @@ survey_json() { # one JSON line per live tab
   find_caller
   procs=$(be_procs)
   titles=$(retry_read be_titles) || titles=""
-  tags=$(retry_read be_tags) || { tags=""; note "the place tags cannot be read; tabs count by their folders"; }
+  if [ -n "${SURVEY_TAGS_READ:-}" ]; then tags=$SURVEY_TAGS   # the caller read them already (regroup plans on one read)
+  else tags=$(retry_read be_tags) || { tags=""; note "the place tags cannot be read; tabs count by their folders"; }; fi
   while read -r tab tty win; do
     [ -n "$tty" ] || continue
     tab_json "$tab" "$tty" "${win:-}" "$procs" "$(tab_title "$tab" "$titles")" "$(tab_tag "$tab" "$tags")"
