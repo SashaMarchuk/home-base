@@ -257,6 +257,50 @@ if sel sweep; then
   expect "sweep exits 0 without home.config" 0 "$T/nohome/scripts/home-sweep"
 fi
 
+# ---------------------------------------------------------------- due TODOs
+if sel due; then
+  H="$T/due"; mkhome "$H" test/due; HL="$H/scripts/home-log"; HD="$H/scripts/home-due"
+  export HOME_DUE_TODAY=2026-12-09
+  expect "--due refuses a non-date" 2 "$HL" new --title x --body y --due tomorrow
+  expect "--due refuses an impossible date" 2 "$HL" new --title x --body y --due 2026-02-30
+  expect "--due belongs to new" 2 "$HL" checkpoint 1 --due 2026-12-10
+  n1=$("$HL" new --title "later" --body "words" --label todo --due 2026-12-20)
+  b=$(gh api repos/test/due/issues/$n1 --jq .body)
+  [ "$(printf '%s\n' "$b" | head -1)" = "Due: 2026-12-20" ] && ok || bad "--due must write the Due line first: $b"
+  printf '%s\n' "$b" | grep -qx words && ok || bad "--due must keep the body"
+  gh api repos/test/due/issues/$n1 --jq '.labels[].name' | grep -qx status:inbox && ok || bad "a future --due must open status:inbox"
+  n2=$("$HL" new --title "today" --body "w" --label todo --due 2026-12-09)
+  gh api repos/test/due/issues/$n2 --jq '.labels[].name' | grep -qx status:ready && ok || bad "a --due of today must open status:ready"
+  n3=$("$HL" new --title "no date" --body "w" --label todo)
+  # Captures written outside home-log: a past date in bold, no status label, a bad date.
+  n4=$(gh api -X POST repos/test/due/issues -f title="from chat" -f "body=**Due:** 2026-12-01
+note" -f 'labels[]=todo' --jq .number)
+  n5=$(gh api -X POST repos/test/due/issues -f title="bad date" -f "body=Due: next week" -f 'labels[]=todo' -f 'labels[]=status:inbox' --jq .number)
+  n6=$(gh api -X POST repos/test/due/issues -f title="plain issue" -f "body=Due to the outage, nothing." -f 'labels[]=status:inbox' --jq .number)
+  "$HL" new --title "dated task" --body "Due: 2026-12-02" >/dev/null   # no todo label, a date in the past: still due
+  n8=$(gh api -X POST repos/test/due/issues -f title="claimed" -f "body=Due: 2026-12-01" -f 'labels[]=todo' -f 'labels[]=status:claimed' --jq .number)
+  out=$("$HD"); rc=$?
+  [ "$rc" = 0 ] && ok || bad "home-due must exit 0: $rc"
+  printf '%s\n' "$out" | grep -qx "TODO-NO-STATUS test/due#$n4 from chat" && ok || bad "home-due must report a todo without status: $out"
+  printf '%s\n' "$out" | grep -q "^TODO-BAD-DATE test/due#$n5 " && ok || bad "home-due must report a bad date: $out"
+  printf '%s\n' "$out" | grep -q "#$n6 " && bad "home-due must not read 'Due to' as a date: $out" || ok
+  printf '%s\n' "$out" | grep -qx "DUE test/due#7 2026-12-02 dated task" && ok || bad "home-due must report a dated inbox issue: $out"
+  printf '%s\n' "$out" | grep -qE "#($n1|$n2|$n3|$n8) " && bad "home-due must skip future, ready, undated and claimed issues: $out" || ok
+  gh api repos/test/due/issues/7 --jq '.labels[].name' | grep -qx status:inbox && ok || bad "home-due without --apply must change nothing"
+  out=$("$HD" --apply)
+  printf '%s\n' "$out" | grep -qx "DUE test/due#$n4 2026-12-01 from chat -> status:ready" && ok || bad "--apply must move a past-dated capture with no status: $out"
+  printf '%s\n' "$out" | grep -qx "DUE test/due#7 2026-12-02 dated task -> status:ready" && ok || bad "--apply must move a due inbox issue: $out"
+  [ "$(gh api repos/test/due/issues/7 --jq '[.labels[].name | select(startswith("status:"))] | join(",")')" = status:ready ] && ok || bad "--apply must leave exactly status:ready"
+  out2=$("$HD" --apply)
+  printf '%s\n' "$out2" | grep -q '^DUE\|^TODO-NO-STATUS' && bad "a second --apply must move nothing: $out2" || ok
+  HOME_DUE_TODAY=2026-12-20 "$HD" | grep -qx "DUE test/due#$n1 2026-12-20 later" && ok || bad "a TODO must be due on its date"
+  n9=$(gh api -X POST repos/test/due/issues -f title="future capture" -f "body=Due: 2027-01-05" -f 'labels[]=todo' --jq .number)
+  "$HD" --apply >/dev/null
+  gh api repos/test/due/issues/$n9 --jq '.labels[].name' | grep -qx status:inbox && ok || bad "--apply must give a future capture status:inbox"
+  GH_STUB_FAIL_MATCH='issues\?state=open' expect "home-due exits 6 when GitHub fails" 6 "$HD"
+  unset HOME_DUE_TODAY
+fi
+
 # ---------------------------------------------------------------- combined status
 if sel status; then
   P="$T/st-par"; K="$T/st-kid"; mkhome "$P" test/stpar; mkhome "$K" test/stkid

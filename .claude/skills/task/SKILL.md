@@ -1,6 +1,6 @@
 ---
 name: task
-description: Turn a plain request into a clear task issue. Use when the owner says "new task", "add a task", "make an issue", "remember to do X", "queue this", or when a status:inbox issue needs grilling into status:ready.
+description: Turn a plain request into a clear task issue. Use when the owner says "new task", "add a task", "make an issue", "queue this", or when a status:inbox issue needs grilling into status:ready. A quick capture for later ("add a TODO", "for later", "remind me on <date>") is the `todo` skill.
 ---
 
 # task

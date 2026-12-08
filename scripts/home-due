@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# home-due: finds the TODOs whose date has come and the captures that would get lost.
+#   scripts/home-due [--apply] [--repo OWNER/REPO]
+# A TODO is an open issue with the label "todo", or any open issue whose body has a line
+#   Due: YYYY-MM-DD
+# (written by scripts/home-log new --due; '*' around the word, as in **Due:**, is accepted).
+# Prints one line per finding:
+#   DUE <repo>#<n> <date> <title>            the date has come and the issue still waits (status:inbox or no status)
+#   TODO-NO-STATUS <repo>#<n> <title>        a "todo" issue with no status:* label (captured outside home-log)
+#   TODO-BAD-DATE <repo>#<n> <value> <title> a Due line whose value is not a real YYYY-MM-DD date
+# --apply moves each DUE issue to status:ready and gives each TODO-NO-STATUS issue status:inbox
+# (status:ready when its date has come). It writes no comment and is safe to repeat: a second run
+# finds nothing to move. Without --apply it only reads.
+# The date is compared with today's local date (HOME_DUE_TODAY=YYYY-MM-DD overrides it, for tests).
+# Exit: 0 ok, 2 usage, 6 gh error.
+set -u
+set -o pipefail
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+. "$HERE/lib/config"
+die() { local c=$1; shift; echo "home-due: $*" >&2; exit "$c"; }
+APPLY=0; REPO=${HOME_REPO:-}
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --apply) APPLY=1; shift ;;
+    --repo) [ $# -ge 2 ] || die 2 "--repo needs OWNER/REPO"; REPO=$2; shift 2 ;;
+    *) die 2 "unknown option '$1' (usage: home-due [--apply] [--repo OWNER/REPO])" ;;
+  esac
+done
+[ -n "$REPO" ] || die 2 "no repo: set repo=<owner>/<name> in home.config or pass --repo"
+command -v gh >/dev/null 2>&1 || die 6 "gh not found on PATH"
+command -v jq >/dev/null 2>&1 || die 6 "jq not found on PATH"
+TODAY=${HOME_DUE_TODAY:-$(date +%Y-%m-%d)}
+
+valid_date() { # valid_date <YYYY-MM-DD>: a real calendar date (GNU and BSD date)
+  printf '%s' "$1" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' || return 1
+  [ "$(date -d "$1" +%Y-%m-%d 2>/dev/null || date -j -f %Y-%m-%d "$1" +%Y-%m-%d 2>/dev/null)" = "$1" ]
+}
+set_status() { # set_status <n> <status>: drop other status:* labels, add the one wanted
+  local n=$1 want=$2 l
+  for l in $(gh api "repos/$REPO/issues/$n" --jq '.labels[].name' | grep '^status:'); do
+    [ "$l" = "status:$want" ] && continue
+    gh api -X DELETE "repos/$REPO/issues/$n/labels/$(jq -rn --arg s "$l" '$s|@uri')" >/dev/null 2>&1 || true
+  done
+  gh api -X POST "repos/$REPO/issues/$n/labels" -f "labels[]=status:$want" >/dev/null || die 6 "cannot label $REPO#$n"
+}
+
+ISSUES=$(gh api --paginate "repos/$REPO/issues?state=open&per_page=100" | jq -s 'add // []') || die 6 "cannot read the open issues of $REPO"
+# One TSV line per candidate: number, status labels (comma list, "-" for none), todo 0|1,
+# due value ("-" for no Due line, "?" for a Due line with no value), title. No field is empty:
+# read merges adjacent tabs.
+ROWS=$(printf '%s' "$ISSUES" | jq -r '
+  .[] | select(has("pull_request") | not)
+  | [.labels[].name] as $l
+  | select($l | index("dreams") | not)
+  | ((.body // "") | [scan("(?im)^[ \\t]*\\**due\\**[ \\t]*:[ \\t]*\\**[ \\t]*([^ \\t\\r\\n*]*)")] | first // null) as $d
+  | select(($l | index("todo")) or $d != null)
+  | [.number, ($l | map(select(startswith("status:"))) | join(",") | if . == "" then "-" else . end), (if ($l | index("todo")) then 1 else 0 end),
+     (if $d == null then "-" else ($d[0] // "" | if . == "" then "?" else . end) end), (.title | gsub("[\\t\\n]"; " "))] | @tsv') || die 6 "cannot parse the issues of $REPO"
+
+while IFS=$'\t' read -r n st todo due title; do
+  [ -n "$n" ] || continue
+  [ "$st" = - ] && st=""
+  [ "$due" = - ] && due=""
+  [ "$due" = "?" ] && [ "$todo" = 0 ] && continue   # an empty "Due:" on an issue without the todo label: not a capture
+  hasdate=0
+  if [ -n "$due" ]; then
+    if valid_date "$due"; then hasdate=1
+    else echo "TODO-BAD-DATE $REPO#$n $due $title"; fi
+  fi
+  come=0; [ "$hasdate" = 1 ] && [ ! "$due" \> "$TODAY" ] && come=1
+  if [ -z "$st" ] && [ "$todo" = 1 ]; then
+    echo "TODO-NO-STATUS $REPO#$n $title"
+    if [ "$APPLY" = 1 ]; then
+      if [ "$come" = 1 ]; then set_status "$n" ready; echo "DUE $REPO#$n $due $title -> status:ready"
+      else set_status "$n" inbox; fi
+    fi
+    continue
+  fi
+  [ "$come" = 1 ] || continue
+  case ",$st," in
+    ,,|*,status:inbox,*)
+      if [ "$APPLY" = 1 ]; then set_status "$n" ready; echo "DUE $REPO#$n $due $title -> status:ready"
+      else echo "DUE $REPO#$n $due $title"; fi ;;
+  esac
+done < <(printf '%s\n' "$ROWS")

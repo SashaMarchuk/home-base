@@ -1,5 +1,6 @@
 name: home-sweep
-# Daily report-only sweep of this repo's issues (scripts/home-sweep --same-repo).
+# Daily report-only sweep of this repo's issues (scripts/home-sweep --same-repo),
+# then the one write: TODOs whose Due date has come move to status:ready (scripts/home-due --apply).
 on:
   # A push that changes this file runs it once, which also makes GitHub register it.
   push:
@@ -24,3 +25,10 @@ jobs:
           if [ ! -f home.config ]; then echo "No home.config: nothing to sweep."; exit 0; fi
           scripts/home-sweep --same-repo | tee sweep.txt
           if [ -s sweep.txt ]; then { echo "## home-sweep"; sed 's/^/- /' sweep.txt; } >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Move TODOs whose date has come to status:ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f home.config ] || [ ! -x scripts/home-due ]; then exit 0; fi
+          scripts/home-due --apply | tee due.txt
+          if [ -s due.txt ]; then { echo "## home-due"; sed 's/^/- /' due.txt; } >> "$GITHUB_STEP_SUMMARY"; fi
