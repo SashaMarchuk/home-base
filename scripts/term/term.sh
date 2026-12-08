@@ -8,7 +8,9 @@
 #                                    --tmux: in a new detached tmux session "<home folder>-<issue>", no window)
 #                                    -> prints "<session_id> <tty> <pid>"
 #   term.sh screen <target> [--lines N]
-#   term.sh state  <target>          -> gone | dialog | busy | bg | draft | idle | shell
+#   term.sh state  <target>          -> gone | dialog | busy | bg | draft | idle | shell; exit 3 on draft
+#                                       (text in the box: a suggestion or a draft; state types nothing to tell them apart)
+#   term.sh probe  <target>          -> box=empty | suggestion | draft | unsure (rule 19); exit 0 on empty and suggestion, else 3
 #   term.sh send   <target> <text> [--after "<check command>"] [--timeout S]
 #   term.sh send   <target> --relay "<the owner's own words>"
 #   term.sh send   <target> --cancel-dialog
@@ -43,7 +45,8 @@
 # A tab counts as a session when a claude process runs on it. A Codex tab (a codex process) has a
 # thread id only while its record matches the live tab (see sessions.sh); then park, resume and
 # close work on it (park and close with --adopt: open never starts a Codex tab), and a tab without
-# one is listed only. Its screen is read with the same readers, built for Claude Code's screen: no
+# one is listed only. Its screen is read with the same readers: Codex's box is its last "›" line and the
+# indented lines under it, and its lower-case key hints ("enter confirm · esc skip") mark a dialog; no
 # input box found means refused, nothing typed. open, freeze and thaw launch or reopen Claude Code
 # tabs only: in a Codex session (CODEX_THREAD_ID set) or with launch.command=codex they exit 3.
 #
@@ -74,8 +77,7 @@
 #  4 a "Heads up" notice ("0: Dismiss") above the box is not a blocker: it is never dismissed, state reads
 #    the screen under it, and send, park, close and freeze type into the empty box with it shown. Its digit
 #    keys act only on an empty box, so a text that starts with a digit gets a leading space first
-#  5 ghost probe: a box with text gets one probe character; exactly that character back means
-#    the text was a suggestion (cleared, then send); anything else is a real draft (kept, wait)
+#  5 the box probe (rule 19) runs before send types, and before close, park and freeze end a session
 #  6 after Enter the screen is re-read; a swallowed Enter is pressed once more, never twice
 #  7 a dialog is answered only by send --after: once the check passes, the screen is read again,
 #    and only a login dialog (term.login_dialog_re) that still has a free-text row is answered there.
@@ -83,8 +85,8 @@
 #    echo ... and test 1 are refused
 #  8 close only on a finished session: the issue has a final home-log comment of this session's own run
 #    (the id it started with; any run's for the owner's own tab and for an orchestrator tab) and no owner label
-#    (checked on GitHub), no dialog, no running turn, no background work, an empty box; it types
-#    /exit, verifies the PID is gone, exits the shell. A PID that lingers is reported, never killed.
+#    (checked on GitHub), no dialog, no running turn, no background work, a box the probe proves empty;
+#    it types /exit, verifies the PID is gone, exits the shell, and prints "CLOSED <id> <tty> box=<what it held>". A PID that lingers is reported, never killed.
 #    "exit" is typed only into a lone shell (one zsh, bash, ksh or sh beside login on the tty); when the
 #    session was gone before close ran, also only at an empty prompt, else close refuses. A tab whose
 #    launch is not over (no process recorded) is refused
@@ -105,6 +107,17 @@
 #    dialog (rows "N. [ ] label") is refused too: only the owner answers it, in that tab
 # 17 send --cancel-dialog presses Esc once on a dialog open on that tab (when the owner says to
 #    dismiss it) and checks that the dialog closed
+# 19 the box probe: one "x" is typed into the box and the box is read back. Only "x" back: the box was empty
+#    or showed a suggestion or placeholder (the first key hides it): one backspace, then the box must be empty
+#    again (or show that same suggestion). The text plus one "x": an unsent draft: one backspace, the draft must
+#    read back unchanged, and the call refuses (exit 3) printing "draft: <text>". The marker not seen, or any
+#    other change: nothing more is typed and the call refuses (box=unsure). No probe on a dialog, a running turn,
+#    vim normal mode or a screen with no box. Every probe adds a line (verb, tty, session, box, text) to
+#    .local/box-log.jsonl; a draft's text is also saved in .local/drafts/<time>-<tty>.txt (never git, never the
+#    issue). close and park print box=<empty|suggestion|none|dialog> and record it in the registry; park also
+#    writes "Input box: <what it held>" in its checkpoint. term.close_with_draft has one value, refuse (default):
+#    no path closes, parks or freezes a tab with a draft. Never end a session tab another way (kill, closing
+#    the window): only these verbs read the box first
 # 18 close and park refuse the session that runs the call; after the session's process is gone they TERM its own
 #    helpers that still run (processes below it matching term.helpers_re, and their children), each by exact PID
 #    and only while its command line is the one listed before the exit
@@ -116,6 +129,7 @@
 #   term.login_dialog_re           extended regex (case-insensitive) a dialog must match to be
 #                                  answered by send --after (default: log in, sign in, session expired...)
 #   labels.needs_owner             label of an issue waiting on the owner (default needs-owner)
+#   term.close_with_draft=refuse   a draft in the box always refuses close, park and freeze (the only value)
 #   term.helpers_re                extended regex (case-insensitive) of a session's helpers stopped after close
 #                                  and park (default playwright|mcp|modelcontextprotocol; empty: none)
 # Launch keys, read from .local/config only (never home.config):
@@ -148,6 +162,8 @@ CHUNK=200   # longer single writes are dropped silently by the terminal
 
 RULE=$'\xe2\x94\x80'    # box border character
 PROMPT=$'\xe2\x9d\xaf'  # input prompt character
+CODEX_PROMPT=$'\xe2\x80\xba'  # Codex's input prompt character
+UPARROW=$'\xe2\x86\x91'      # "↑ N more": the top rule of a draft taller than its box
 NBSP=$'\xc2\xa0'
 LOCK_HELD=0
 
@@ -539,27 +555,65 @@ reg_set() { # reg_set <session_id> <jq object expression> [jq args...]
 nonblank() { grep -v '^[[:space:]]*$'; }
 screen_tail() { printf '%s\n' "$1" | nonblank | tail -n "${2:-15}"; }
 
-has_dialog() { screen_tail "$1" 15 | grep -q -e 'Enter to select' -e 'Esc to cancel' -e 'Enter to confirm' -e 'Esc to close'; }   # a question or a notice with options
+has_dialog() { # a question or a notice with options; Codex draws its keys in lower case ("enter confirm · esc skip")
+  screen_tail "$1" 15 | grep -qiE -e 'enter to (select|confirm)' -e 'esc to (cancel|close)' -e 'enter [a-z]+ .{1,4}esc [a-z]+'
+}
 has_headsup() { screen_tail "$1" 15 | grep -q '0: Dismiss'; }
 is_busy() { screen_tail "$1" 12 | grep -qi 'esc to interrupt'; }
 bg_count() { screen_tail "$1" 6 | grep -oE '[0-9]+ (shells?|background tasks?)' | head -1 | awk '{ print $1 + 0 }'; }
 
+box_raw() { # box_raw <screen> -> the input box's lines as drawn, prompt character removed; rc 1 when no box is drawn
+  # Claude Code: the lines between the last two rules, the first one starting with the prompt; a draft taller
+  # than the box draws its top rule as "─── ↑ N more ───" and the first line shown is no prompt line (the
+  # rule itself is printed first, so the text is never mistaken for the whole draft). Codex: the last
+  # "›" line near the bottom down to the last blank line above the footer; a "› 1." line is a dialog
+  # option, never a box.
+  printf '%s\n' "$1" | LC_ALL=C awk -v R="$RULE" -v P="$PROMPT" -v C="$CODEX_PROMPT" -v U="$UPARROW" '
+    { L[NR] = $0 }
+    function strip(s) { sub(/^[ \t]+/, "", s); return s }
+    END {
+      while (NR > 0 && L[NR] ~ /^[ \t]*$/) NR--
+      r1 = 0; r2 = 0
+      for (i = NR; i >= 1; i--) { s = strip(L[i])
+        if (index(s, R) == 1) { if (!r2) r2 = i; else { r1 = i; break } } }
+      if (r1 && r2) { s = strip(L[r1 + 1]); t = strip(L[r1])
+        more = (t ~ (U " [0-9]+ more"))
+        if (index(s, P) == 1 || more) {
+          if (more) print t
+          for (i = r1 + 1; i < r2; i++) { s = L[i]; if (i == r1 + 1 && index(strip(s), P) == 1) { s = strip(s); s = substr(s, length(P) + 1) } print s }
+          exit 0 } }
+      # no rules: a prompt line near the bottom and every line under it (its end is not drawn, so a line
+      # under it may belong to the draft: more text read only makes the probe refuse, never pass)
+      for (i = NR; i >= 1 && i > NR - 8; i--) { s = strip(L[i])
+        if (index(s, P) == 1) { print substr(s, length(P) + 1); for (j = i + 1; j <= NR; j++) print L[j]; exit 0 } }
+      # Codex: the composer runs from its "›" line down to the last blank line above the footer; blank lines
+      # inside a draft are part of it. No blank line under the "›" line: its end is unknown, so no box
+      for (i = NR; i >= 1 && i > NR - 12; i--) { s = strip(L[i])
+        if (index(L[i], C) == 1) {
+          s = substr(L[i], length(C) + 1); if (strip(s) ~ /^[0-9]+\./) exit 1
+          k = 0; for (j = NR; j > i; j--) if (L[j] ~ /^[ \t]*$/) { k = j; break }
+          if (!k) exit 1
+          print s
+          for (j = i + 1; j < k; j++) print L[j]
+          exit 0 } }
+      exit 1
+    }'
+}
+
 box_text() { # box_text <screen> -> input box text with all spaces removed; rc 1 when no box is drawn
   local raw
-  raw=$(printf '%s\n' "$1" | LC_ALL=C awk -v R="$RULE" -v P="$PROMPT" '
-    { L[NR] = $0 }
-    END {
-      r1 = 0; r2 = 0
-      for (i = NR; i >= 1; i--) { s = L[i]; sub(/^[ \t]+/, "", s)
-        if (index(s, R) == 1) { if (!r2) r2 = i; else { r1 = i; break } } }
-      if (r1 && r2) { s = L[r1 + 1]; sub(/^[ \t]+/, "", s)
-        if (index(s, P) == 1) { out = ""; for (i = r1 + 1; i < r2; i++) out = out L[i]; print out; exit 0 } }
-      for (i = NR; i >= 1 && i > NR - 8; i--) { s = L[i]; sub(/^[ \t]+/, "", s)
-        if (index(s, P) == 1) { print L[i]; exit 0 } }
-      exit 1
-    }') || return 1
-  printf '%s' "$raw" | LC_ALL=C sed "s/$PROMPT//g; s/$NBSP//g" | tr -d ' \t\r\n'
+  raw=$(box_raw "$1") || return 1
+  norm "$raw"
 }
+
+box_lines() { # box_lines <screen> -> the box text as typed: each line trimmed, blank lines dropped; rc 1 when no box
+  local raw
+  raw=$(box_raw "$1") || return 1
+  printf '%s\n' "$raw" | LC_ALL=C sed "s/$NBSP/ /g; s/^[[:space:]]*//; s/[[:space:]]*\$//" | nonblank
+  return 0   # an empty box is a box
+}
+
+vim_normal() { screen_tail "$1" 6 | grep -q -e '-- NORMAL --' -e '-- VISUAL'; }   # a typed "x" would delete text there
 
 dialog_question() { # dialog_question <screen> -> the question text above the first option
   printf '%s\n' "$1" | LC_ALL=C awk -v R="$RULE" -v P="$PROMPT" '
@@ -770,18 +824,110 @@ type_text() { # type_text <text>: in chunks, never a newline
 
 norm() { printf '%s' "$1" | LC_ALL=C sed "s/$NBSP//g" | tr -d ' \t\r\n'; }
 
-ghost_probe() { # ghost_probe <current box>: rc 0 = suggestion (box now empty), rc 1 = real draft (kept)
-  local b2 b3
-  local i
-  be_type "$T_TTY" "$T_TAB" "x" || return 1
-  # a real terminal can redraw the box seconds after the key: wait until it shows something new
-  for i in 1 2 3 4 5; do settle; b2=$(box_text "$(screen_now)"); [ "$b2" != "$1" ] && break; done
-  be_key "$T_TTY" "$T_TAB" bs
-  # and until the probe character is gone again, so nothing of the probe is left behind
-  for i in 1 2 3 4 5; do settle; b3=$(box_text "$(screen_now)"); [ "$b3" != "$b2" ] && break; done
-  [ "$b2" = "x" ] && return 0
-  [ "$b3" = "$1" ] || note "box on $T_TTY changed during the probe; leaving it as it is"
+less_one_x() { # less_one_x <with> <without>: rc 0 when deleting one "x" of <with> gives <without> (the marker at the cursor)
+  local w=$1 o=$2 i=0 n=${#1}
+  [ $((${#2} + 1)) -eq "$n" ] || return 1
+  while [ $i -lt "$n" ]; do
+    [ "${w:$i:1}" = x ] && [ "${w:0:$i}${w:$((i + 1))}" = "$o" ] && return 0
+    i=$((i + 1))
+  done
   return 1
+}
+
+PROBE_BOX=""; PROBE_TEXT=""; PROBE_FILE=""
+box_probe() { # box_probe <verb>: type one marker into the box, read it back, delete it; never erases text
+  # Sets PROBE_BOX: empty (only the marker came back, nothing was shown before), suggestion (only the marker
+  # came back over a dim suggestion or a placeholder, which the first key hides), draft (the marker was added
+  # to text that stayed: an unsent draft), unsure (the box could not be read, never showed the marker or
+  # changed in another way: nothing more is typed). rc 0 for empty and suggestion (the box is empty or
+  # shows only that suggestion again), rc 3 otherwise. Every result goes to .local/box-log.jsonl with the
+  # text shown; a draft's text is also saved in .local/drafts/. Busy tabs and dialogs are never probed.
+  local verb=$1 scr r0 b0 b1 b2 i why=""
+  PROBE_BOX=unsure; PROBE_TEXT=""; PROBE_FILE=""
+  scr=$(screen_now)
+  if has_dialog "$scr"; then why="a dialog is open"
+  elif is_busy "$scr"; then why="a turn is running"
+  elif vim_normal "$scr"; then why="the box is in vim normal mode (a typed x would delete text)"
+  elif ! r0=$(box_lines "$scr"); then why="no input box is drawn"
+  fi
+  if [ -n "$why" ]; then probe_log "$verb" "$why"; note "not probed on $T_TTY: $why"; return 3; fi
+  PROBE_TEXT=$r0; b0=$(norm "$r0")
+  be_type "$T_TTY" "$T_TAB" x || { probe_log "$verb" "the tab is gone"; return 3; }
+  # a real terminal can redraw the box seconds after the key: wait until it shows something new
+  b1=$b0
+  for i in 1 2 3 4 5; do
+    settle; scr=$(screen_now)
+    has_dialog "$scr" && { probe_log "$verb" "a dialog opened during the probe"; note "a dialog opened on $T_TTY during the probe; nothing more typed"; return 3; }
+    b1=$(box_text "$scr") || { b1=$b0; continue; }   # an unreadable box is never taken for an empty one
+    [ "$b1" != "$b0" ] && break
+  done
+  if [ "$b1" = x ]; then
+    if [ -z "$b0" ]; then PROBE_BOX=empty; else PROBE_BOX=suggestion; fi
+  elif less_one_x "$b1" "$b0"; then
+    PROBE_BOX=draft
+  else   # the marker never showed, or the box changed in another way: no backspace, it could hit real text
+    PROBE_BOX=unsure
+    probe_log "$verb" "the box did not show the marker as expected"
+    note "the probe on $T_TTY did not read back as expected; nothing more typed, check the box by eye (it may hold an x)"
+    return 3
+  fi
+  be_key "$T_TTY" "$T_TAB" bs || { probe_log "$verb" "the tab is gone"; PROBE_BOX=unsure; return 3; }
+  # wait until the marker is gone again, so nothing of the probe is left behind
+  for i in 1 2 3 4 5; do
+    settle; scr=$(screen_now)
+    b2=$(box_text "$scr") || { b2=$'\001'; continue; }
+    [ "$b2" != "$b1" ] && break
+  done
+  # pass only on a box read back now, with no dialog and no running turn on screen
+  if has_dialog "$scr" || is_busy "$scr" || [ "$b2" = $'\001' ]; then
+    PROBE_BOX=unsure
+    probe_log "$verb" "the box could not be read back after the probe"
+    note "the box on $T_TTY could not be read back after the probe (a dialog, a running turn or no box); nothing more typed"
+    return 3
+  fi
+  if [ "$b2" != "$b0" ] && { [ "$PROBE_BOX" = draft ] || [ -n "$b2" ]; }; then
+    # the draft (or the empty box) did not come back as it was: say so loudly, keep the tab
+    PROBE_BOX=unsure
+    probe_log "$verb" "the box differs after the probe"
+    note "the box on $T_TTY differs after the probe; check it by eye; the text before the probe is in .local/box-log.jsonl"
+    return 3
+  fi
+  probe_log "$verb" ""
+  [ "$PROBE_BOX" = draft ] && return 3
+  return 0
+}
+
+probe_log() { # probe_log <verb> <reason or empty>: one line per probe in .local/box-log.jsonl; a draft also gets its own file
+  local ts
+  ts=$(now_utc)
+  mkdir -p "$LOCAL_DIR" 2>/dev/null || return 0
+  if [ "$PROBE_BOX" = draft ] || { [ "$PROBE_BOX" = unsure ] && [ -n "$PROBE_TEXT" ]; }; then
+    mkdir -p "$LOCAL_DIR/drafts" 2>/dev/null &&
+      PROBE_FILE="$LOCAL_DIR/drafts/$(printf '%s' "$ts" | tr -d ':-')-$T_TTY.txt" &&
+      printf '%s\n' "$PROBE_TEXT" > "$PROBE_FILE" || PROBE_FILE=""
+  fi
+  jq -nc --arg t "$ts" --arg v "$1" --arg tty "$T_TTY" --arg s "$T_SID" --arg b "$PROBE_BOX" \
+    --arg x "$PROBE_TEXT" --arg r "$2" --arg f "$PROBE_FILE" \
+    '{time: $t, verb: $v, tty: $tty, session_id: $s, box: $b, text: $x, reason: (if $r == "" then null else $r end),
+      saved: (if $f == "" then null else $f end)}' >> "$LOCAL_DIR/box-log.jsonl" 2>/dev/null || true
+}
+
+draft_refuse() { # draft_refuse <what is not done>: the probe found no empty box; report what it held and exit 3
+  local one
+  one=$(printf '%s' "$PROBE_TEXT" | tr '\n' ' ' | cut -c1-300)
+  [ "$PROBE_BOX" = draft ] && printf 'draft: %s\n' "$one" >&2
+  [ -n "$PROBE_FILE" ] && note "the text is saved in $PROBE_FILE"
+  case "$PROBE_BOX" in
+    draft) die 3 "an unsent draft is in the box on $T_TTY; $1 (box=draft)" ;;
+    *) die 3 "the box on $T_TTY could not be proven empty; $1 (box=unsure)" ;;
+  esac
+}
+
+close_with_draft() { # the only value that acts is refuse: a draft is never erased by close, park or freeze
+  local v
+  v=$(cfg term.close_with_draft refuse)
+  [ "$v" = refuse ] || note "term.close_with_draft=$v is not supported; using refuse"
+  echo refuse
 }
 
 submit() { # submit <text>: type into an empty box, press Enter, re-check once (rule 6)
@@ -1161,11 +1307,30 @@ cmd_state() {
   [ $# -ge 1 ] || die 2 "usage: state <target>"
   need_helpers; resolve "$1"
   if [ -n "$T_PID" ] && [ "$T_ALIVE" = 0 ]; then echo gone; return 0; fi
-  state_of "$(screen_now)"
+  local st
+  st=$(state_of "$(screen_now)")
+  echo "$st"
+  # text in the box: a suggestion or an unsent draft; state types nothing, so it cannot tell which.
+  # Exit 3 so that "state && close" never runs past it; "term.sh probe" tells the two apart
+  [ "$st" = draft ] && exit 3
+  return 0
+}
+
+cmd_probe() { # probe <target>: type one marker into the box and read it back -> "box=empty|suggestion|draft|unsure"
+  [ $# -eq 1 ] || die 2 "usage: probe <target>"
+  need_helpers; resolve "$1"
+  not_caller
+  [ "$T_REG" = 1 ] || die 3 "probe works only on tabs this home opened or adopted (none recorded on $T_TTY)"
+  [ "$T_ALIVE" = 1 ] || die 4 "session $T_SID is not running"
+  if box_probe probe; then echo "box=$PROBE_BOX"; return 0; fi
+  echo "box=$PROBE_BOX"
+  [ "$PROBE_BOX" = draft ] && printf 'draft: %s\n' "$(printf '%s' "$PROBE_TEXT" | tr '\n' ' ' | cut -c1-300)" >&2
+  [ -n "$PROBE_FILE" ] && note "the text is saved in $PROBE_FILE"
+  exit 3
 }
 
 cmd_send() {
-  local target text after="" after_set=0 timeout=600 end scr b row draft="" after_ok=0
+  local target text after="" after_set=0 timeout=600 end scr b row draft=$'\001' after_ok=0
   [ $# -ge 2 ] || die 2 "usage: send <target> <text> [--after CMD] [--timeout S] | send <target> --relay WORDS | send <target> --cancel-dialog"
   target=$1; shift
   case "$1" in
@@ -1205,11 +1370,15 @@ cmd_send() {
     fi
     if is_busy "$scr"; then be_sleep "$POLL"; continue; fi
     if ! b=$(box_text "$scr"); then be_sleep "$POLL"; continue; fi
-    if [ -z "$b" ]; then submit "$text"; echo "SENT $T_TTY"; return 0; fi
-    if [ "$b" != "$draft" ]; then
-      if ghost_probe "$b"; then submit "$text"; echo "SENT $T_TTY (cleared a suggestion)"; return 0; fi
+    if [ "$b" != "$draft" ]; then   # one probe per box content: an empty box is probed too
+      if box_probe send; then
+        submit "$text"
+        if [ "$PROBE_BOX" = suggestion ]; then echo "SENT $T_TTY (cleared a suggestion)"; else echo "SENT $T_TTY"; fi
+        return 0
+      fi
       draft=$b
-      note "a real draft is in the box on $T_TTY; waiting, it is never cleared"
+      if [ "$PROBE_BOX" = draft ]; then note "a real draft is in the box on $T_TTY; waiting, it is never cleared"
+      else note "the box on $T_TTY could not be proven empty; waiting until it changes"; fi
     fi
     be_sleep "$POLL"
   done
@@ -1307,7 +1476,7 @@ not_caller() { # after resolve: refuse the session that runs this call (an orche
 }
 
 cmd_close() {
-  local target issue="" repo=$HOME_REPO timeout=$EXIT_WAIT scr b n adopt=0 word
+  local target issue="" repo=$HOME_REPO timeout=$EXIT_WAIT scr n adopt=0 word box=none
   [ $# -ge 1 ] || die 2 "usage: close <target> [--issue N] [--adopt] [--repo OWNER/REPO] [--timeout S]"
   target=$1; shift
   while [ $# -gt 0 ]; do
@@ -1348,8 +1517,11 @@ cmd_close() {
     n=$(bg_count "$scr")
     [ -n "$n" ] && [ "$n" -gt 0 ] && die 3 "$n background job(s) on $T_TTY; not closing"
     if [ "$word" != exit ]; then
-      b=$(box_text "$scr") || die 3 "no input box on $T_TTY; not closing"
-      if [ -n "$b" ]; then adopt_record; ghost_probe "$b" || die 3 "an unsent draft is in the box on $T_TTY; not closing"; fi
+      box_text "$scr" >/dev/null || die 3 "no input box on $T_TTY; not closing"
+      close_with_draft >/dev/null
+      adopt_record   # recorded before the first key (rule 15)
+      box_probe close || draft_refuse "not closing"
+      box=$PROBE_BOX
     fi
     adopt_record
     exit_session "$word" "$timeout"
@@ -1359,12 +1531,12 @@ cmd_close() {
   fi
   bind_issue "$issue"   # set only now: the finished-issue check passed and the session exited
   exit_shell
-  reg_set "$T_SID" '{closed: $c}' --arg c "$(now_utc)" || note "registry not updated"
-  echo "CLOSED $T_SID $T_TTY"
+  reg_set "$T_SID" '{closed: $c, box: $b}' --arg c "$(now_utc)" --arg b "$box" || note "registry not updated"
+  echo "CLOSED $T_SID $T_TTY box=$box"
 }
 
 cmd_park() {
-  local target issue="" timeout=$EXIT_WAIT scr b q="" qa text dialog=0 adopt=0 word
+  local target issue="" timeout=$EXIT_WAIT scr q="" qa text dialog=0 adopt=0 word box=dialog
   [ $# -ge 1 ] || die 2 "usage: park <target> [--issue N] [--adopt] [--timeout S]"
   target=$1; shift
   while [ $# -gt 0 ]; do
@@ -1404,11 +1576,14 @@ cmd_park() {
     q=$(dialog_question "$scr") || q="(open question on screen; see the session)"
   else
     is_busy "$scr" && die 3 "session is busy; park it when idle"
-    b=$(box_text "$scr") || die 3 "no input box on $T_TTY; not parking"
-    if [ -n "$b" ]; then adopt_record; ghost_probe "$b" || die 3 "an unsent draft is in the box on $T_TTY; not parking"; fi
+    box_text "$scr" >/dev/null || die 3 "no input box on $T_TTY; not parking"
+    close_with_draft >/dev/null
+    adopt_record   # recorded before the first key (rule 15)
+    box_probe park || draft_refuse "not parking"
+    box=$PROBE_BOX
   fi
   adopt_record
-  text="Parked by term.sh. Resume: $(reg_read -r --arg s "$T_SID" '.[] | select(.session_id == $s) | .resume')"
+  text="Parked by term.sh. Input box: $box. Resume: $(reg_read -r --arg s "$T_SID" '.[] | select(.session_id == $s) | .resume')"
   qa=(); [ -n "$q" ] && qa=(--question "$q")
   "$HOME_LOG" checkpoint "$issue" --run-id "$(run_id)" --park ${qa[@]+"${qa[@]}"} --text "$text" >/dev/null ||
     die 3 "home-log failed; the session is left running"
@@ -1419,8 +1594,8 @@ cmd_park() {
   fi
   exit_session "$word" "$timeout"
   exit_shell
-  reg_set "$T_SID" '{closed: $c, parked: true}' --arg c "$(now_utc)" || note "registry not updated"
-  echo "PARKED $T_SID issue #$issue"
+  reg_set "$T_SID" '{closed: $c, parked: true, box: $b}' --arg c "$(now_utc)" --arg b "$box" || note "registry not updated"
+  echo "PARKED $T_SID issue #$issue box=$box"
 }
 
 F_VERDICT=""; F_REPO=""
@@ -1615,6 +1790,7 @@ case "$VERB" in
   open) cmd_open "$@" ;;
   screen) cmd_screen "$@" ;;
   state) cmd_state "$@" ;;
+  probe) cmd_probe "$@" ;;
   send) cmd_send "$@" ;;
   park) cmd_park "$@" ;;
   resume) cmd_resume "$@" ;;
@@ -1628,5 +1804,5 @@ case "$VERB" in
   reopen) cmd_reopen "$@" ;;
   regroup) cmd_regroup "$@" ;;
   forget) cmd_forget "$@" ;;
-  *) die 2 "usage: term.sh open|screen|state|send|park|resume|close|finished|survey|freeze|thaw|reconcile|adopt|reopen|forget|regroup ... (see the header of this script, freeze.sh, thaw.sh and recover.sh)" ;;
+  *) die 2 "usage: term.sh open|screen|state|probe|send|park|resume|close|finished|survey|freeze|thaw|reconcile|adopt|reopen|forget|regroup ... (see the header of this script, freeze.sh, thaw.sh and recover.sh)" ;;
 esac

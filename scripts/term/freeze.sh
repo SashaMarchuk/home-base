@@ -227,10 +227,9 @@ freeze_tab_hard() { # freeze_tab_hard <entry json>: run in a subshell; prints th
         has_dialog "$(screen_now)" && { echo "kept:dialog"; return 3; }
         continue ;;
       draft|idle|bg)
-        b=$(box_text "$scr") || { echo "kept:no-box"; return 3; }
-        if [ -n "$b" ]; then   # one probe: a suggestion or a placeholder hint counts as empty, as for send and close
-          ghost_probe "$b" || { echo "kept:draft"; return 3; }   # drafts=skip: a real draft keeps the tab
-        fi
+        box_text "$scr" >/dev/null || { echo "kept:no-box"; return 3; }
+        # one probe, an empty box included: a suggestion or a placeholder hint counts as empty, as for send and close
+        box_probe freeze || { echo "kept:draft"; return 3; }   # drafts=skip: a draft, or a box not proven empty, keeps the tab
         break ;;
     esac
   done
@@ -253,7 +252,7 @@ soft_done() { # soft_done <checkpoint path> <nonce>: the session wrote its file,
 }
 
 freeze_tab_soft() { # freeze_tab_soft <entry json> <checkpoint path> <nonce>: in a subshell; prints the outcome
-  local e=$1 cp=$2 nonce=$3 end scr st fs b sent=0 probed=""
+  local e=$1 cp=$2 nonce=$3 end scr st fs b sent=0 probed=$'\001'
   trap reg_unlock EXIT
   T_TTY=$(printf '%s' "$e" | jq -r .tty); T_TAB=$(printf '%s' "$e" | jq -r .tab)
   T_PID=$(printf '%s' "$e" | jq -r .pid); T_SID=$(printf '%s' "$e" | jq -r .session_id)
@@ -265,14 +264,13 @@ freeze_tab_soft() { # freeze_tab_soft <entry json> <checkpoint path> <nonce>: in
     scr=$(be_screen "$T_TTY" "$T_TAB") || { echo "kept:gone"; return 4; }
     st=$(state_of "$scr")
     fs=$(session_of_pid "$T_PID" | cut -d"$US" -f2)
-    if [ "$st" = draft ] && [ "$fs" = idle ]; then
+    if { [ "$st" = draft ] || [ "$st" = idle ]; } && [ "$fs" = idle ]; then
       b=$(box_text "$scr")
-      if [ "$b" != "$probed" ]; then
+      if [ "$b" != "$probed" ]; then   # one probe per box content, an empty box included
         probed=$b
-        if ghost_probe "$b"; then submit "$(soft_prompt "$cp" "$nonce")"; sent=1; break; fi   # a suggestion or a hint: empty
+        if box_probe freeze; then submit "$(soft_prompt "$cp" "$nonce")"; sent=1; break; fi   # a suggestion or a hint: empty
       fi
     fi
-    if [ "$st" = idle ] && [ "$fs" = idle ]; then submit "$(soft_prompt "$cp" "$nonce")"; sent=1; break; fi
     be_sleep "$POLL"
   done
   [ "$sent" = 1 ] || { echo "kept:soft-timeout"; return 3; }
