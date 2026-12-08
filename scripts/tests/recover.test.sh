@@ -528,6 +528,14 @@ check "survey: a group taken from the folder is read again from today's keys" [ 
 jq 'map(.group_from = "explicit")' "$REG" > "$REG.x" && mv "$REG.x" "$REG"
 check "survey: a chosen group stays" [ "$(ts survey --json | jq -r 'select(.tty == "ttyr1") | .group')" = g2 ]
 
+# an agent tab whose screen the reader does not recognise is never moved
+reset
+live ttyr1 801 "$W1" "$S1" w1; live ttyr2 802 "$W1" "$S2" w1; hand_tab ttyr3 803 "/opt/bin/codex" "$W1" w2 shell
+printf 'unsent text' > "$(tabdir ttyr3)/box"
+ts adopt ttyr1 ttyr2 >/dev/null 2>&1
+check "regroup --all with an unrecognised agent screen -> exit 1" [ "$(rc_of ts regroup --all)" = 1 ]
+check "regroup: that tab is skipped and stays" out_has "SKIP ttyr3: the screen is not recognised" && [ "$(cat "$(tabdir ttyr3)/window")" = w2 ]
+
 # a tab split into panes is never moved (the other panes were never checked)
 reset
 live ttyr1 801 "$W1" "$S1" w1; live ttyr2 802 "$W1" "$S2" w1; live ttyr3 803 "$W1" "$S3" w2

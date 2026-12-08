@@ -466,7 +466,10 @@ EOF
     # read the box first: a tab with a running turn, background work or a draft is never moved (rule 10)
     if ! scr=$(be_screen "$tty" "$tab"); then echo "SKIP $tty: the tab is gone"; skipped=$((skipped + 1)); continue; fi
     st=$(state_of "$scr")
-    case "$st" in idle|dialog|shell) ;; *) echo "SKIP $tty: $st"; skipped=$((skipped + 1)); continue ;; esac
+    # only a screen read as an agent's (an empty box, or a dialog) moves; "shell" here means the reader did not
+    # recognise the screen (shell tabs are never planned), so it is skipped like a draft
+    case "$st" in idle|dialog) ;; shell) echo "SKIP $tty: the screen is not recognised"; skipped=$((skipped + 1)); continue ;;
+      *) echo "SKIP $tty: $st"; skipped=$((skipped + 1)); continue ;; esac
     if [ "$to" = new ]; then   # the first tab of a group opens the new window; the next ones of that group join it
       anchor=$(printf '%s' "$anchors" | awk -F '\t' -v k="$k" '$1 == k { print $2; exit }')
       [ -n "$anchor" ] || anchor=new
