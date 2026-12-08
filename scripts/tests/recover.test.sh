@@ -524,6 +524,14 @@ check "survey: a group taken from the folder is read again from today's keys" [ 
 jq 'map(.group_from = "explicit")' "$REG" > "$REG.x" && mv "$REG.x" "$REG"
 check "survey: a chosen group stays" [ "$(ts survey --json | jq -r 'select(.tty == "ttyr1") | .group')" = g2 ]
 
+# an untagged Codex tab this home did not open moves by its folder's group too
+reset
+live ttyr1 801 "$W1" "$S1" w1; live ttyr2 802 "$W1" "$S2" w1; hand_tab ttyr3 803 "/opt/bin/codex" "$W1" w2
+ts adopt ttyr1 ttyr2 >/dev/null 2>&1
+check "regroup --all: a Codex tab gets its folder's group" [ "$(ts survey --json | jq -r 'select(.tty == "ttyr3") | (.group // "-") + " " + .folder_group')" = "- g1" ]
+check "regroup --all plans the Codex tab" [ "$(rc_of ts regroup --all --dry-run; cat "$T/out")" = "0
+MOVE ttyr3 - group g1: window w2 -> w1" ]
+
 # two groups that swap a tab each: a tab that moves is never the anchor of a later move
 reset
 live ttyr0 805 "$W1" "$S5" w2; live ttyr1 801 "$W1" "$S1" w1; live ttyr2 802 "$W1" "$S2" w1

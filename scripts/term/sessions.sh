@@ -380,7 +380,7 @@ tab_json() { # tab_json <tab id> <tty> <window> <procs> [title] [tag]: one JSON 
   # [tag]: the place another home's term.sh gave the tab (user.home_place); it speaks for a tab this home did not open
   local tab=$1 tty=$2 win=$3 procs=$4 title=${5:-} tag=${6:-} place="" name pids n=0 pid="" kind=shell cmd="" cwd="" sid="" src=none
   local sf="" status="" prof="" pdir="" sname="" entry="" reg=false issue="" role="" adopted=false resume="" caller=false
-  local group="" gfrom="" stale=false ct="" moved=""
+  local group="" gfrom="" stale=false ct="" moved="" fgroup="" fgfrom=""
   name=$(launch_name)
   pids=$(tty_pids "$tty" "$name" "$procs")
   n=$(printf '%s\n' "$pids" | grep -c .)
@@ -451,13 +451,22 @@ $(group_of_cwd "$cwd")
 EOF
     fi
   fi
+  # a codex tab keeps no group (freeze and thaw do not select it by group); its folder's group is reported apart,
+  # for regroup only, when a group's folders name it
+  fgroup=""
+  if [ "$kind" = codex ] && [ -z "$group" ] && [ -n "$cwd" ]; then
+    read -r fgroup fgfrom <<EOF
+$(group_of_cwd "$cwd")
+EOF
+    [ "$fgfrom" = cwd ] || fgroup=""
+  fi
   is_caller "$tty" && caller=true
   place=$(role_window "$role")
   if [ "$kind" != shell ] && [ -n "$tag" ] && { [ "$reg" = false ] || [ "$stale" = true ]; }; then place=$tag; fi
   jq -nc --arg tty "$tty" --arg win "$win" --arg tab "$tab" --arg pid "$pid" --arg kind "$kind" --argjson n "$n" \
     --arg cmd "$cmd" --arg sid "$sid" --arg src "$src" --arg prof "$prof" --arg pdir "$pdir" --arg status "$status" \
     --arg cwd "$cwd" --arg name "$sname" --argjson reg "$reg" --arg issue "$issue" --arg role "$role" \
-    --argjson adopted "$adopted" --arg resume "$resume" --argjson caller "$caller" --arg group "$group" --arg gfrom "$gfrom" --argjson stale "$stale" --arg moved "$moved" --arg place "$place" --arg tag "$tag" --arg title "$title" \
+    --argjson adopted "$adopted" --arg resume "$resume" --argjson caller "$caller" --arg group "$group" --arg gfrom "$gfrom" --argjson stale "$stale" --arg moved "$moved" --arg place "$place" --arg tag "$tag" --arg fgroup "$fgroup" --arg title "$title" \
     '{tty: $tty, window: $win, tab: $tab, title: $title, pid: (if $pid == "" then null else ($pid | tonumber) end), kind: $kind,
       processes: $n, command: $cmd, session_id: (if $sid == "" then null else $sid end), id_from: $src,
       profile: $prof, profile_dir: $pdir, status: (if $status == "" then null else $status end), cwd: $cwd,
@@ -467,6 +476,7 @@ EOF
       group: (if $group == "" then null else $group end), group_from: (if $gfrom == "" then null else $gfrom end),
       place: (if $place != "" then $place elif $group == "" then null else $group end),
       tag: (if $tag == "" then null else $tag end),
+      folder_group: (if $fgroup == "" then null else $fgroup end),
       registry_stale: $stale, moved_from: (if $moved == "" then null else $moved end)}'
 }
 
