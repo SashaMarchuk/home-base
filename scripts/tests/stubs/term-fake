@@ -217,11 +217,12 @@ be_tag() { # writes the tab's file "place"; logged to $TERM_FAKE_DIR/tagged
   fake_put "$1" place "$3"; printf '%s %s\n' "$1" "$3" >> "$TERM_FAKE_DIR/tagged"
 }
 
-be_move() { # <anchor tty|new> <tty> [first]: $TERM_FAKE_DIR/no-mover: no mover (rc 3); logged to $TERM_FAKE_DIR/moves
+be_move() { # <anchor tty|new> <tty> [first]: $TERM_FAKE_DIR/no-mover: no mover (rc 3); a tab file "split": rc 5; logged to $TERM_FAKE_DIR/moves
   # the tab's file "window" takes the anchor's window (or a new w<N>); the order of tabs is logged only
   local w m=1
   [ -f "$TERM_FAKE_DIR/no-mover" ] && return 3
   fake_live "$2" "" || return 4
+  [ -f "$(fake_tab "$2")/split" ] && return 5   # a tab split into panes is never moved
   if [ "$1" = new ]; then
     while grep -qx "w$m" "$TERM_FAKE_DIR/windows" 2>/dev/null || fake_window_live "w$m"; do m=$((m + 1)); done
     w=w$m; echo "$w" >> "$TERM_FAKE_DIR/windows"

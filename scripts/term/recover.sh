@@ -480,6 +480,7 @@ EOF
       note "no tab mover (term.iterm_python in .local/config, iTerm2 with its Python API on); nothing was moved (move these tabs by hand)"
       return 3
     fi
+    if [ "$rc" = 5 ]; then echo "SKIP $tty: its tab is split into panes"; skipped=$((skipped + 1)); continue; fi
     if [ "$rc" != 0 ]; then echo "SKIP $tty: the move failed (exit $rc)"; skipped=$((skipped + 1)); continue; fi
     [ "$anchor" = new ] && anchors="$anchors$k	$tty
 "

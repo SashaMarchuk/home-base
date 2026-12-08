@@ -8,6 +8,7 @@
 #     new           the tab moves into a new window of its own
 #     --first       with <anchor tty> equal to <tty>: the tab becomes the first tab of its own window
 #   -> "MOVED <tty> <window>" | "SAME <tty>" (already there and in order); exit 4 when a tty has no tab,
+#      exit 5 when the tab is split into panes (it would move all of them; never moved),
 #      exit 3 when the API refuses or cannot be reached. Nothing is typed into any tab; the process in a
 #      moved tab keeps running (a tab moves with its session). A window left without tabs closes.
 import sys
@@ -46,6 +47,11 @@ async def main(conn):
         rc = 4
         return
     w, t = where[dev(tty)]
+    if len(t.sessions) != 1:
+        # a tab split into panes moves as a whole: the other panes were never checked, so it never moves
+        print("iterm-move: the tab on %s is split into %d panes; not moved" % (tty, len(t.sessions)), file=sys.stderr)
+        rc = 5
+        return
     if anchor == "new":
         if len(w.tabs) == 1:
             print("SAME %s" % tty)

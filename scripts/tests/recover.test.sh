@@ -524,6 +524,14 @@ check "survey: a group taken from the folder is read again from today's keys" [ 
 jq 'map(.group_from = "explicit")' "$REG" > "$REG.x" && mv "$REG.x" "$REG"
 check "survey: a chosen group stays" [ "$(ts survey --json | jq -r 'select(.tty == "ttyr1") | .group')" = g2 ]
 
+# a tab split into panes is never moved (the other panes were never checked)
+reset
+live ttyr1 801 "$W1" "$S1" w1; live ttyr2 802 "$W1" "$S2" w1; live ttyr3 803 "$W1" "$S3" w2
+ts adopt ttyr1 ttyr2 ttyr3 >/dev/null 2>&1
+: > "$(tabdir ttyr3)/split"
+check "regroup with a split tab -> exit 1" [ "$(rc_of ts regroup)" = 1 ]
+check "regroup: the split tab is skipped and stays" out_has "SKIP ttyr3: its tab is split into panes" && [ "$(cat "$(tabdir ttyr3)/window")" = w2 ]
+
 # an untagged Codex tab this home did not open moves by its folder's group too
 reset
 live ttyr1 801 "$W1" "$S1" w1; live ttyr2 802 "$W1" "$S2" w1; hand_tab ttyr3 803 "/opt/bin/codex" "$W1" w2
