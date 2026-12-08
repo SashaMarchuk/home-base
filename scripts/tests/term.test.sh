@@ -47,7 +47,7 @@ rc_of() { "$@" >"$T/out" 2>"$T/err"; echo $?; }
 config() { # config <lines...>: write .local/config
   printf '%s\n' terminal_helpers=on term.max_workers=4 "term.sessions_dirs=$TERM_FAKE_DIR/profiles/*/sessions" "$@" > "$HOME_ROOT/.local/config"
 }
-reset() { rm -rf "$TERM_FAKE_DIR" "$REG" "$T/home-log.calls" "$T/home-log.fail" "$GH_STUB_DIR"; mkdir -p "$TERM_FAKE_DIR" "$GH_STUB_DIR"; config "$@"; }
+reset() { rm -rf "$TERM_FAKE_DIR" "$REG" "$HOME_ROOT/.local/box-log.jsonl" "$HOME_ROOT/.local/drafts" "$T/home-log.calls" "$T/home-log.fail" "$GH_STUB_DIR"; mkdir -p "$TERM_FAKE_DIR" "$GH_STUB_DIR"; config "$@"; }
 issue() { # issue <n> <last marker state|-> [label...] [--repo O/R]: write one issue into the gh stub
   # The comment is of the run ISSUE_RUN, else of the session new_tab opened last (a worker's run id is its session id).
   local n=$1 st=$2 repo=test/home labels="[]" body; shift 2
@@ -155,7 +155,7 @@ printf 'X=/%s/%s/x\n' "$TMPWORD" foo > "$T/bad-paths"
 check "r2 lint catches a temp path" not lint_paths "$T/bad-paths"
 reset; new_tab
 check "r2 registry lives under the home .local" [ -f "$REG" ]
-check "r2 no stray temp files left in .local" [ -z "$(ls "$HOME_ROOT/.local" | grep -v -e '^registry.json$' -e '^config$')" ]
+check "r2 no stray temp files left in .local" [ -z "$(ls "$HOME_ROOT/.local" | grep -v -e '^registry.json$' -e '^config$' -e '^box-log.jsonl$' -e '^drafts$')" ]
 
 # ---------------------------------------------------------------- rule 3: wait for no dialog / empty box
 reset; new_tab
@@ -517,7 +517,7 @@ check "finished: helpers off -> exit 3" [ "$(rc_of ts finished)" = 3 ]
 # ---------------------------------------------------------------- rule 9: park
 reset; new_tab --issue 21; dialog 1
 check "r9 park with an open question" ts park "$TTY"
-check "r9 home-log checkpoint called" grep -q "^checkpoint 21 --run-id $SID --park --question Header Is the login done now? --text Parked by term.sh. Resume: cd .* --resume $SID" "$T/home-log.calls"
+check "r9 home-log checkpoint called" grep -q "^checkpoint 21 --run-id $SID --park --question Header Is the login done now? --text Parked by term.sh. Input box: [a-z]*. Resume: cd .* --resume $SID" "$T/home-log.calls"
 check "r9 dialog cancelled, not answered" [ ! -f "$(tabdir "$TTY")/answered" ]
 check "r9 session exited" not alive "$PID"
 check "r9 registry closed and parked" [ "$(jq -r --arg s "$SID" '.[] | select(.session_id == $s) | (.closed != null and .parked)' "$REG")" = true ]
@@ -550,7 +550,7 @@ sfile() { # sfile <pid> <session id>: the session file of that process, under th
 reset launch.profile_flag=-p launch.profile.worker=work; new_tab --issue 21; sfile "$PID" "$NSID"
 check "r9 park of a session that moved to a new id" ts park "$TTY"
 check "r9 the run on the issue keeps its first id, the resume line names the new one" \
-  grep -q "^checkpoint 21 --run-id $SID --park --text Parked by term.sh. Resume: cd .* -p 'work' --resume $NSID$" "$T/home-log.calls"
+  grep -q "^checkpoint 21 --run-id $SID --park --text Parked by term.sh. Input box: [a-z]*. Resume: cd .* -p 'work' --resume $NSID$" "$T/home-log.calls"
 check "r9 the entry follows the session" [ "$(jq -r '.[0] | "\(.session_id) \(.moved_from) \(.parked)"' "$REG")" = "$NSID $SID true" ]
 check "r9 it was ended with /exit" [ "$(sent | head -1)" = /exit ]
 out=$(ts resume "$NSID" 2>"$T/err")
@@ -559,7 +559,7 @@ check "r9 the old id is no longer a target" [ "$(rc_of ts resume "$SID")" = 4 ]
 reset; new_tab --issue 21; sfile "$PID" "$NSID"
 check "r9 moved, no profile flag: a tab this home opened keeps its recorded line for the new id" ts park "$TTY"
 check "r9 that line names the new id and no profile" \
-  grep -q "^checkpoint 21 --run-id $SID --park --text Parked by term.sh. Resume: cd '$WORK' && claude --resume $NSID$" "$T/home-log.calls"
+  grep -q "^checkpoint 21 --run-id $SID --park --text Parked by term.sh. Input box: [a-z]*. Resume: cd '$WORK' && claude --resume $NSID$" "$T/home-log.calls"
 reset; new_tab --issue 21; sfile "$PID" "$NSID"; mkdir "$HOME_ROOT/.local/registry.lock"
 check "r9 moved, but the registry cannot be written -> refused" [ "$(rc_of ts park "$TTY")" = 3 ]
 rmdir "$HOME_ROOT/.local/registry.lock"
@@ -741,7 +741,7 @@ check "registry is a valid JSON array holding every entry after $N parallel writ
 check "every entry has tty and pid" [ "$(jq '[.[] | select(.tty != null and .pid != null)] | length' "$REG")" = $N ]
 check "session ids unique" [ "$(jq '[.[].session_id] | unique | length' "$REG")" = $N ]
 check "issues all recorded" [ "$(jq '[.[].issue] | unique | length' "$REG")" = $N ]
-check "no lock or temp file left" [ -z "$(ls "$HOME_ROOT/.local" | grep -v -e '^registry.json$' -e '^config$')" ]
+check "no lock or temp file left" [ -z "$(ls "$HOME_ROOT/.local" | grep -v -e '^registry.json$' -e '^config$' -e '^box-log.jsonl$' -e '^drafts$')" ]
 export TERM_SH_LOCK_TIMEOUT=1
 cp "$REG" "$T/reg.before"
 mkdir "$HOME_ROOT/.local/registry.lock"; echo $$ > "$HOME_ROOT/.local/registry.lock/pid"
@@ -797,7 +797,7 @@ check "r15 close --adopt with a finished issue" ts close ttyh1 --adopt --issue 1
 check "r15 issue recorded" [ "$(jq -r '.[0].issue' "$REG")" = 12 ]
 reset; hand_tab ttyh1 702 "claude --resume $HSID"; claim 21 "$HSID"
 check "r15 park --adopt" ts park ttyh1 --adopt --issue 21
-check "r15 park wrote the resume command" grep -q "^checkpoint 21 --run-id $HSID --park --text Parked by term.sh. Resume: cd .* && 'claude' --resume $HSID" "$T/home-log.calls"
+check "r15 park wrote the resume command" grep -q "^checkpoint 21 --run-id $HSID --park --text Parked by term.sh. Input box: [a-z]*. Resume: cd .* && 'claude' --resume $HSID" "$T/home-log.calls"
 check "r15 parked entry adopted" [ "$(jq -r '.[0] | (.adopted == true and .parked == true and .session_id == "'"$HSID"'")' "$REG")" = true ]
 check "r15 parked session exited" not alive 702
 check "r15 parked entry bound to the issue" [ "$(jq -r '.[0].issue' "$REG")" = 21 ]
@@ -936,6 +936,97 @@ reset; new_tab --issue 12; issue 12 final; put box "a real draft"
 fproc 61001 "$PID" "node /x/@playwright/mcp/cli.js"
 check "r18 refused close (a draft) signals no helper" [ "$(rc_of ts close "$TTY")" = 3 ]
 check "r18 refused close: helper alive" alive 61001
+
+# ---------------------------------------------------------------- rule 19: the box probe (home#188)
+# Parsing: real screens of Claude Code and Codex (tests/fixtures/box), read without any tab.
+FX="$ROOT/scripts/tests/fixtures/box"
+braw() { ( TERM_SH_LIB=1; . "$TERM_SH"; box_lines "$(cat "$FX/$1")" ) 2>/dev/null; }
+bnorm() { ( TERM_SH_LIB=1; . "$TERM_SH"; box_text "$(cat "$FX/$1")" ) 2>/dev/null; }
+bdialog() { ( TERM_SH_LIB=1; . "$TERM_SH"; has_dialog "$(cat "$FX/$1")" ) 2>/dev/null; }
+check "r19 parse: Claude empty box" [ "$(braw claude-empty.txt; echo "rc=$?")" = "rc=0" ]
+check "r19 parse: Claude multi-line draft, both lines" [ "$(braw claude-multiline-draft.txt)" = "one line draft
+two" ]
+check "r19 parse: Claude draft taller than the box is read, marked by its top rule" \
+  sh -c '[ -n "$1" ] && printf "%s\n" "$1" | head -1 | grep -q "more" && printf "%s\n" "$1" | grep -qx "line 50"' _ "$(braw claude-tall-draft.txt)"
+check "r19 parse: Codex placeholder" [ "$(braw codex-placeholder.txt)" = "Ask Codex to do anything" ]
+check "r19 parse: Codex multi-line draft" [ "$(braw codex-multiline-draft.txt)" = "codex draft text
+codex line two" ]
+check "r19 parse: a Codex dialog option is no box" not braw codex-dialog.txt
+check "r19 parse: a Codex dialog is a dialog" bdialog codex-dialog.txt
+check "r19 parse: a Codex idle screen is no dialog" not bdialog codex-placeholder.txt
+check "r19 parse: a Claude idle screen is no dialog" not bdialog claude-multiline-draft.txt
+check "r19 parse: a session name with more and a digit in the rule is no tall box" [ "$( ( TERM_SH_LIB=1; . "$TERM_SH"; box_lines "$(sed 's/^─\{10\}/── 2 more tests ──/' "$FX/claude-empty.txt")" ) 2>/dev/null)" = "" ]
+check "r19 parse: spaces removed for comparing" [ "$(bnorm claude-multiline-draft.txt)" = "onelinedrafttwo" ]
+
+# state: text in the box exits 3, so "state && close" cannot run past it
+reset; new_tab --issue 12; issue 12 final; put box "half a thought"
+check "r19 state draft -> exit 3" [ "$(rc_of ts state "$TTY")" = 3 ]
+check "r19 state draft still prints draft" [ "$(cat "$T/out")" = draft ]
+check "r19 state && close: close never runs" not sh -c '"$@" state "$0" && "$@" close "$0"' "$TTY" /bin/bash "$TERM_SH"
+check "r19 state && close: draft kept" [ "$(cat "$(tabdir "$TTY")/box")" = "half a thought" ]
+check "r19 state types nothing" [ -z "$(keys)" ]
+reset; new_tab; check "r19 state idle -> exit 0" [ "$(rc_of ts state "$TTY")" = 0 ]
+
+# close: every close probes, the empty box included, and says what the box held
+reset; new_tab --issue 12; issue 12 final
+check "r19 close of an empty box" ts close "$TTY"
+check "r19 empty box was probed: x, backspace, then /exit" [ "$(keys | head -3 | tr '\n' ' ')" = "type:x key:bs type:/exit " ]
+check "r19 registry holds box=empty" [ "$(jq -r '.[0].box' "$REG")" = empty ]
+check "r19 box-log line written" [ "$(jq -r '.box + " " + .verb' "$HOME_ROOT/.local/box-log.jsonl")" = "empty close" ]
+reset; new_tab --issue 12; issue 12 final; put ghost "try running the tests"
+out=$(ts close "$TTY" 2>/dev/null)
+check "r19 close over a suggestion reports box=suggestion" [ "${out##* }" = box=suggestion ]
+check "r19 the suggestion text is logged" grep -q "try running the tests" "$HOME_ROOT/.local/box-log.jsonl"
+reset; new_tab --issue 12; issue 12 final; put box "my unsent words"
+check "r19 close over a draft -> exit 3" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "r19 the refusal names box=draft" grep -q "box=draft" "$T/err"
+check "r19 the refusal prints the draft" grep -qx "draft: my unsent words" "$T/err"
+check "r19 draft unchanged" [ "$(cat "$(tabdir "$TTY")/box")" = "my unsent words" ]
+check "r19 exactly one marker and one backspace" [ "$(keys | tr '\n' ' ')" = "type:x key:bs " ]
+check "r19 draft text saved in .local/drafts" grep -qx "my unsent words" "$HOME_ROOT"/.local/drafts/*.txt
+check "r19 session alive after the refusal" alive "$PID"
+check "r19 registry not closed" [ "$(jq -r '.[0].closed' "$REG")" = null ]
+
+# the marker never shows (a dropped write): no backspace, refused as unsure
+reset; new_tab --issue 12; issue 12 final; put box "keep me"; : > "$(tabdir "$TTY")/drop-typing"
+check "r19 marker lost -> exit 3" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "r19 marker lost -> box=unsure" grep -q "box=unsure" "$T/err"
+check "r19 marker lost -> no backspace" not has_key key:bs
+check "r19 marker lost -> text kept" [ "$(cat "$(tabdir "$TTY")/box")" = "keep me" ]
+
+# the draft comes back changed after the backspace: refused, loud
+reset; new_tab --issue 12; issue 12 final; put box "abc"
+printf '%s\n' "[ \"\$1\" = bs ] && printf 'ab' > \"$(tabdir "$TTY")/box\"" > "$(tabdir "$TTY")/on-key"
+check "r19 draft changed by the probe -> exit 3" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "r19 the refusal says the box differs" grep -q "differs after the probe" "$T/err"
+
+# vim normal mode: a typed x would delete text, so nothing is typed
+reset; new_tab --issue 12; issue 12 final; put box "vim text"; put status "-- NORMAL --"
+check "r19 vim normal -> close refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "r19 vim normal -> no key" [ -z "$(keys)" ]
+
+# park records what the box held in the issue
+reset; new_tab --issue 21; issue 21 -
+check "r19 park of an empty box" ts park "$TTY"
+check "r19 park text says Input box: empty" grep -q "Input box: empty\." "$T/home-log.calls"
+reset; new_tab --issue 21; issue 21 -; put box "parked draft"
+check "r19 park over a draft -> exit 3" [ "$(rc_of ts park "$TTY")" = 3 ]
+check "r19 park over a draft writes no checkpoint" [ ! -s "$T/home-log.calls" ]
+
+# the probe verb
+reset; new_tab; check "r19 probe empty -> box=empty, exit 0" [ "$(ts probe "$TTY")" = box=empty ]
+check "r19 probe left the box empty" [ -z "$(cat "$(tabdir "$TTY")/box" 2>/dev/null)" ]
+reset; new_tab; put box "draft here"
+check "r19 probe draft -> exit 3" [ "$(rc_of ts probe "$TTY")" = 3 ]
+check "r19 probe draft -> box=draft" [ "$(cat "$T/out")" = box=draft ]
+check "r19 probe draft kept" [ "$(cat "$(tabdir "$TTY")/box")" = "draft here" ]
+reset; new_tab; dialog 0
+check "r19 probe on a dialog -> exit 3, no key" [ "$(rc_of ts probe "$TTY")" = 3 ]
+check "r19 dialog: nothing typed" [ -z "$(keys)" ]
+reset; new_tab; : > "$(tabdir "$TTY")/busy"
+check "r19 probe on a busy tab -> exit 3, no key" [ "$(rc_of ts probe "$TTY")" = 3 ]
+check "r19 busy: nothing typed" [ -z "$(keys)" ]
+check "r19 probe refuses a tab this home did not open" [ "$(rc_of ts probe ttyz9)" != 0 ]
 
 echo "term.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

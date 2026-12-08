@@ -805,7 +805,7 @@ EOF
 rm -f "$T/reads"
 ts freeze "$otty" --hard >/dev/null 2>&1
 check "moved: the id changed again after the snapshot -> kept:changed" [ "$(outcome "$otty")" = kept:changed ]
-check "moved: and no /exit is typed" nokeys "$otty"
+check "moved: and no /exit is typed (only the box probe, x and its backspace)" [ -z "$(keys "$otty" | grep -v -x -e "type:x" -e "key:bs")" ]
 
 # 4. thaw --issue never types the resume text of the issue
 fissue() { # fissue <n> <profile> <resume text>: a freeze issue whose data block holds that text
@@ -1000,7 +1000,7 @@ check "launch.command=codex: open -> exit 3" [ "$(rc_of ts open "$W1")" = 3 ]
 creset; codex_tab ttyx1 901; claim 31 "$C1"
 check "codex: park --adopt of a mapped tab" ts park ttyx1 --adopt --issue 31
 check "codex: the issue holds the codex resume line" \
-  grep -qF "Parked by term.sh. Resume: cd '$W1' && codex resume $C1" "$GH_STUB_DIR/test__home/issues/31.json"
+  grep -qF "Parked by term.sh. Input box: empty. Resume: cd '$W1' && codex resume $C1" "$GH_STUB_DIR/test__home/issues/31.json"
 check "codex: the session was ended with its exit command, then the shell" [ "$(sent ttyx1 | tr '\n' ' ')" = "/quit exit " ]
 check "codex: the process is gone and nothing was signalled" [ ! -d "$TERM_FAKE_DIR/proc/901" ]
 check "codex: the process is gone and nothing was signalled (second half)" [ ! -f "$TERM_FAKE_DIR/kills" ]
