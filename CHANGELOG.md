@@ -4,6 +4,11 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.8.1] - 2026-12-09
+
+### Fixed
+- The base block of `CLAUDE.md` grows by 6 bytes in 1.8.x, not 37, so a home near the 16 KiB limit still passes `scripts/checks/run` (the `todo` skill stays listed under "How to work"; `scripts/home-due` is described in its own header and the README).
+
 ## [1.8.0] - 2026-12-09
 
 ### Added
