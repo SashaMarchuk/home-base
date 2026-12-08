@@ -442,12 +442,19 @@ cp "$REG" "$T/reg.before"
 check "regroup --dry-run -> exit 0" [ "$(rc_of ts regroup --dry-run)" = 0 ]
 check "regroup: the plan moves the g1 tab out of w2" [ "$(cat "$T/out")" = "MOVE ttyr3 $S3 group g1: window w2 -> w1" ]
 check "regroup: a tab not registered is not planned" not grep -q ttyr5 "$T/out"
-check "regroup without --dry-run -> exit 3 (unsupported)" [ "$(rc_of ts regroup)" = 3 ]
-check "regroup says nothing was moved" grep -q "nothing was moved" "$T/err"
-check "regroup moved nothing" [ "$(cat "$(tabdir ttyr3)/window")" = w2 ]
-check "regroup typed nothing and wrote nothing" nokeys ttyr1 ttyr2 ttyr3 ttyr4
-check "regroup left the registry" cmp -s "$REG" "$T/reg.before"
-printf w1 > "$(tabdir ttyr3)/window"
+check "regroup --dry-run moved and tagged nothing" [ ! -f "$TERM_FAKE_DIR/moves" ] && [ ! -f "$TERM_FAKE_DIR/tagged" ]
+: > "$TERM_FAKE_DIR/no-mover"
+check "regroup without a mover -> exit 3" [ "$(rc_of ts regroup)" = 3 ]
+check "regroup without a mover says nothing was moved" grep -q "nothing was moved" "$T/err"
+check "regroup without a mover moved nothing" [ "$(cat "$(tabdir ttyr3)/window")" = w2 ]
+rm -f "$TERM_FAKE_DIR/no-mover"
+check "regroup -> exit 0" [ "$(rc_of ts regroup)" = 0 ]
+check "regroup moved the g1 tab into w1" [ "$(cat "$(tabdir ttyr3)/window")" = w1 ]
+check "regroup says MOVED" out_has "MOVED ttyr3"
+check "regroup moved only that tab" [ "$(wc -l < "$TERM_FAKE_DIR/moves" | tr -d ' ')" = 1 ]
+check "regroup typed nothing and left the registry" nokeys ttyr1 ttyr2 ttyr3 ttyr4 && cmp -s "$REG" "$T/reg.before"
+check "regroup tagged this home's tabs with their place" [ "$(cat "$(tabdir ttyr1)/place")" = g1 ] && [ "$(cat "$(tabdir ttyr4)/place")" = g2 ]
+check "regroup tagged no tab it did not open" [ ! -f "$(tabdir ttyr5)/place" ]
 check "regroup: all in place -> exit 0" [ "$(rc_of ts regroup)" = 0 ]
 check "regroup: says so" grep -q "every registered tab is in its group's window" "$T/out"
 # a window shared with sessions of another group that stay there is no group's window
@@ -461,6 +468,70 @@ reset; live ttyr1 801 "$W1" "$S1" w1; hand_tab ttyr2 802 "-zsh" "$W2" w1 shell
 ts adopt ttyr1 >/dev/null 2>&1
 check "regroup shared: a plain shell tab does not count" [ "$(rc_of ts regroup --dry-run; cat "$T/out")" = "0
 every registered tab is in its group's window" ]
+
+# a tab with a running turn, a draft or background work is never moved
+reset
+live ttyr1 801 "$W1" "$S1" w1; live ttyr2 802 "$W1" "$S2" w1; live ttyr3 803 "$W1" "$S3" w2; live ttyr4 804 "$W1" "$S4" w3
+ts adopt ttyr1 ttyr2 ttyr3 ttyr4 >/dev/null 2>&1
+: > "$(tabdir ttyr3)/busy"; printf 'half a sentence' > "$(tabdir ttyr4)/box"
+check "regroup with a busy and a draft tab -> exit 1" [ "$(rc_of ts regroup)" = 1 ]
+check "regroup: the busy tab is skipped" out_has "SKIP ttyr3: busy"
+check "regroup: the draft tab is skipped" out_has "SKIP ttyr4: draft"
+check "regroup: neither moved" [ "$(cat "$(tabdir ttyr3)/window")" = w2 ] && [ "$(cat "$(tabdir ttyr4)/window")" = w3 ]
+check "regroup: no key reached them" nokeys ttyr3 ttyr4
+check "regroup: the draft is kept" [ "$(cat "$(tabdir ttyr4)/box")" = "half a sentence" ]
+# --all: tabs this home did not open move too, by their folder's group or their place tag
+reset
+live ttyr1 801 "$W1" "$S1" w1; live ttyr2 802 "$W1" "$S2" w1; hand_tab ttyr3 803 "claude --model opus" "$W1" w2
+hand_tab ttyr4 804 "claude --model opus" "$W2" w2; hand_tab ttyr6 806 "-zsh" "$W1" w4 shell
+ts adopt ttyr1 ttyr2 >/dev/null 2>&1
+check "regroup (no --all): the hand tab is not planned" [ "$(rc_of ts regroup --dry-run; cat "$T/out")" = "0
+every registered tab is in its group's window" ]
+check "regroup --all --dry-run plans the hand tab" [ "$(rc_of ts regroup --all --dry-run; cat "$T/out")" = "0
+MOVE ttyr3 - group g1: window w2 -> w1" ]
+check "regroup --all: a plain shell tab is not planned" not grep -q ttyr6 "$T/out"
+check "regroup --all -> exit 0" [ "$(rc_of ts regroup --all)" = 0 ] && [ "$(cat "$(tabdir ttyr3)/window")" = w1 ]
+# the place tag of another home's orchestrator: its window is the orchestrators' window, not its folder's group
+reset term.role.orchestrator.window=Orch
+live ttyr1 801 "$W1" "$S1" w5; live ttyr2 802 "$W1" "$S2" w1
+ts adopt ttyr1 ttyr2 >/dev/null 2>&1
+jq --arg s "$S1" 'map(if .session_id == $s then .role = "orchestrator" else . end)' "$REG" > "$REG.x" && mv "$REG.x" "$REG"
+hand_tab ttyr3 803 "claude --model opus" "$W2" w5
+check "regroup untagged: the other home's tab counts by its folder (w5 shared)" [ "$(rc_of ts regroup --dry-run; cat "$T/out")" = "0
+MOVE ttyr1 $S1 group Orch: window w5 -> new (window w5 also holds g2)" ]
+printf Orch > "$(tabdir ttyr3)/place"
+check "regroup tagged: the other home's orchestrator shares the window" [ "$(rc_of ts regroup --dry-run; cat "$T/out")" = "0
+every registered tab is in its group's window" ]
+check "survey: the tag gives the foreign tab its place" [ "$(ts survey --json | jq -r 'select(.tty == "ttyr3") | .place + " " + .tag')" = "Orch Orch" ]
+check "survey: a tag never overrides this home's own entry" [ "$(printf g2 > "$(tabdir ttyr2)/place"; ts survey --json | jq -r 'select(.tty == "ttyr2") | .place')" = g1 ]
+# tags that cannot be read: nothing is planned, nothing moves
+: > "$TERM_FAKE_DIR/tags-fail"
+check "regroup with unreadable tags -> exit 4" [ "$(rc_of ts regroup --all)" = 4 ]
+check "regroup with unreadable tags planned nothing" [ ! -s "$T/out" ] && grep -q "cannot be read" "$T/err"
+rm -f "$TERM_FAKE_DIR/tags-fail"
+# a tab in a folder no group names is not this home's to place: --all neither moves it nor counts it
+reset
+mkdir -p "$T/work/other"
+live ttyr1 801 "$W1" "$S1" w1; hand_tab ttyr2 802 "claude --model opus" "$T/work/other" w1; hand_tab ttyr3 803 "claude --model opus" "$T/work/other" w2
+ts adopt ttyr1 >/dev/null 2>&1
+check "regroup --all: an unknown folder's tabs stay and never make a window shared" [ "$(rc_of ts regroup --all --dry-run; cat "$T/out")" = "0
+every live tab is in its group's window" ]
+# a group the entry took from the folder follows today's folder keys
+reset
+live ttyr1 801 "$W1" "$S1" w1; ts adopt ttyr1 >/dev/null 2>&1
+jq 'map(.group = "g2" | .group_from = "cwd")' "$REG" > "$REG.x" && mv "$REG.x" "$REG"
+check "survey: a group taken from the folder is read again from today's keys" [ "$(ts survey --json | jq -r 'select(.tty == "ttyr1") | .group')" = g1 ]
+jq 'map(.group_from = "explicit")' "$REG" > "$REG.x" && mv "$REG.x" "$REG"
+check "survey: a chosen group stays" [ "$(ts survey --json | jq -r 'select(.tty == "ttyr1") | .group')" = g2 ]
+
+# two tabs of one group leaving a shared window go into the same new window
+reset
+live ttyr1 801 "$W1" "$S1" w1; live ttyr2 802 "$W1" "$S2" w1; hand_tab ttyr3 803 "claude --model opus" "$W2" w1
+hand_tab ttyr4 804 "claude --model opus" "$W2" w1
+ts adopt ttyr1 ttyr2 >/dev/null 2>&1
+check "regroup shared -> exit 0" [ "$(rc_of ts regroup)" = 0 ]
+check "regroup shared: both left w1" [ "$(cat "$(tabdir ttyr1)/window")" != w1 ]
+check "regroup shared: into one new window" [ "$(cat "$(tabdir ttyr1)/window")" = "$(cat "$(tabdir ttyr2)/window")" ]
 
 echo "recover.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
