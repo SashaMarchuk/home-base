@@ -112,7 +112,9 @@
 #    again (or show that same suggestion). The text plus one "x": an unsent draft: one backspace, the draft must
 #    read back unchanged, and the call refuses (exit 3) printing "draft: <text>". The marker not seen, or any
 #    other change: nothing more is typed and the call refuses (box=unsure). No probe on a dialog, a running turn,
-#    vim normal mode or a screen with no box. Every probe adds a line (verb, tty, session, box, text) to
+#    vim normal mode or a screen with no box. Codex draws no busy marker while a turn streams: on a Codex tab
+#    its rollout log decides (the last of task_started, task_complete, turn_aborted), and a log that cannot be
+#    read refuses. park with a dialog open cancels it, then probes the box under it (box=dialog+<result>). Every probe adds a line (verb, tty, session, box, text) to
 #    .local/box-log.jsonl; a draft's text is also saved in .local/drafts/<time>-<tty>.txt (never git, never the
 #    issue). close and park print box=<empty|suggestion|none|dialog> and record it in the registry; park also
 #    writes "Input box: <what it held>" in its checkpoint. term.close_with_draft has one value, refuse (default):
@@ -428,6 +430,17 @@ be_codex_threads() { # be_codex_threads <codex home> -> "id US created_at US arc
   sqlite3 -readonly -separator "$US" "$db" 'select id, created_at, archived, source, cwd from threads' 2>/dev/null
 }
 
+be_codex_turn() { # be_codex_turn <thread id> -> idle | busy, from the thread's rollout file; rc 1 when it cannot be read
+  # Codex draws no busy marker while a turn streams, so its own log decides: the last of task_started,
+  # task_complete and turn_aborted. A thread with no turn yet is idle.
+  local f last
+  case "$1" in ''|*[!0-9A-Za-z-]*) return 1 ;; esac
+  f=$(find "${CODEX_HOME:-$HOME/.codex}/sessions" -name "rollout-*-$1.jsonl" 2>/dev/null | head -1)
+  [ -n "$f" ] && [ -r "$f" ] || return 1
+  last=$(grep -oE '"type":"(task_started|task_complete|turn_aborted)"' "$f" 2>/dev/null | tail -1) || last=""
+  case "$last" in *task_started*) echo busy ;; *) echo idle ;; esac
+}
+
 if [ "${TERM_SH_BACKEND:-real}" = "fake" ]; then
   . "$TERM_SH_DIR/../tests/stubs/term-fake"
 fi
@@ -556,7 +569,7 @@ nonblank() { grep -v '^[[:space:]]*$'; }
 screen_tail() { printf '%s\n' "$1" | nonblank | tail -n "${2:-15}"; }
 
 has_dialog() { # a question or a notice with options; Codex draws its keys in lower case ("enter confirm · esc skip")
-  screen_tail "$1" 15 | grep -qiE -e 'enter to (select|confirm)' -e 'esc to (cancel|close)' -e 'enter [a-z]+ .{1,4}esc [a-z]+'
+  screen_tail "$1" 15 | grep -qE -e '(Enter|enter) to (select|confirm)' -e '(Esc|esc) to (cancel|close)' -e '^[[:space:]]*enter [a-z]+ .{1,4}esc [a-z]+[[:space:]]*$'
 }
 has_headsup() { screen_tail "$1" 15 | grep -q '0: Dismiss'; }
 is_busy() { screen_tail "$1" 12 | grep -qi 'esc to interrupt'; }
@@ -847,6 +860,8 @@ box_probe() { # box_probe <verb>: type one marker into the box, read it back, de
   scr=$(screen_now)
   if has_dialog "$scr"; then why="a dialog is open"
   elif is_busy "$scr"; then why="a turn is running"
+  elif [ "$T_KIND" = codex ] && [ "$(be_codex_turn "$T_SID" 2>/dev/null)" != idle ]; then
+    why="a Codex turn is running, or its state cannot be read (Codex shows no busy marker on screen)"
   elif vim_normal "$scr"; then why="the box is in vim normal mode (a typed x would delete text)"
   elif ! r0=$(box_lines "$scr"); then why="no input box is drawn"
   fi
@@ -1005,12 +1020,12 @@ trivial_check() { # trivial_check <command>: rc 0 when the check proves nothing 
   return 1
 }
 
-wait_quiet() { # wait_quiet <seconds>: until no dialog, no running turn and an empty box
-  local end=$((SECONDS + $1)) scr b
+wait_quiet() { # wait_quiet <seconds>: until no dialog, no running turn and a box is drawn (the probe reads it next)
+  local end=$((SECONDS + $1)) scr
   while [ $SECONDS -lt $end ]; do
     scr=$(screen_now)
     if ! has_dialog "$scr" && ! is_busy "$scr"; then
-      b=$(box_text "$scr") && [ -z "$b" ] && return 0
+      box_text "$scr" >/dev/null && return 0
     fi
     be_sleep "$POLL"
   done
@@ -1591,6 +1606,11 @@ cmd_park() {
   if [ "$dialog" = 1 ]; then
     be_key "$T_TTY" "$T_TAB" esc; settle   # Esc cancels the dialog; it never answers it
     wait_quiet "$timeout" || die 5 "the session on $T_TTY did not settle after the dialog was cancelled"
+    # the box under the dialog is probed like any other: a draft there keeps the session (the issue already
+    # holds the park checkpoint; it is resumed or closed from there)
+    box_probe park || draft_refuse "not parking; the dialog was cancelled and the session is left running"
+    box="dialog+$PROBE_BOX"
+    reg_set "$T_SID" '{box: $b}' --arg b "$box" || note "registry not updated"
   fi
   exit_session "$word" "$timeout"
   exit_shell

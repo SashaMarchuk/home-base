@@ -245,6 +245,12 @@ be_tmux_name() { # a name is taken when it is a line of $TERM_FAKE_DIR/tmux-sess
 }
 be_mem_free() { cat "$TERM_FAKE_DIR/mem_free" 2>/dev/null || echo 80; }
 be_uuid() { uuidgen | tr 'A-Z' 'a-z'; }
+be_codex_turn() { # the Codex turn state of a thread: $TERM_FAKE_DIR/codex-turn/<id> holds idle, busy or "unreadable"; idle when absent
+  local f="$TERM_FAKE_DIR/codex-turn/$1"
+  [ -f "$f" ] || { echo idle; return 0; }
+  [ "$(cat "$f")" = unreadable ] && return 1
+  cat "$f"
+}
 be_codex_threads() { # the thread list as lines "id|created_at|archived|source|cwd" in $TERM_FAKE_DIR/codex-threads; unreadable when absent
   [ -f "$TERM_FAKE_DIR/codex-threads" ] || return 1
   tr '|' "$US" < "$TERM_FAKE_DIR/codex-threads"
