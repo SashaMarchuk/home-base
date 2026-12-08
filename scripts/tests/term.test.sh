@@ -1002,6 +1002,12 @@ printf '%s\n' "[ \"\$1\" = bs ] && printf 'ab' > \"$(tabdir "$TTY")/box\"" > "$(
 check "r19 draft changed by the probe -> exit 3" [ "$(rc_of ts close "$TTY")" = 3 ]
 check "r19 the refusal says the box differs" grep -q "differs after the probe" "$T/err"
 
+# a dialog replaces the box right after the backspace: never taken for an empty box (Codex review P1)
+reset; new_tab
+printf '%s\n' "[ \"\$1\" = bs ] && { echo Allow this?; echo '  1. Yes'; echo 'Enter to select · Esc to cancel'; } > \"$(tabdir "$TTY")/dialog\"" > "$(tabdir "$TTY")/on-key"
+check "r19 dialog after the backspace -> send refuses to type, times out" [ "$(rc_of ts send "$TTY" "hello" --timeout 1)" = 5 ]
+check "r19 dialog after the backspace -> nothing sent, no Enter" sh -c '[ -z "$1" ] && ! printf "%s\n" "$2" | grep -q "key:cr"' _ "$(sent)" "$(keys)"
+check "r19 dialog after the backspace -> logged as unsure" grep -q '"box":"unsure"' "$HOME_ROOT/.local/box-log.jsonl"
 # vim normal mode: a typed x would delete text, so nothing is typed
 reset; new_tab --issue 12; issue 12 final; put box "vim text"; put status "-- NORMAL --"
 check "r19 vim normal -> close refused" [ "$(rc_of ts close "$TTY")" = 3 ]

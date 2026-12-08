@@ -858,7 +858,7 @@ box_probe() { # box_probe <verb>: type one marker into the box, read it back, de
   for i in 1 2 3 4 5; do
     settle; scr=$(screen_now)
     has_dialog "$scr" && { probe_log "$verb" "a dialog opened during the probe"; note "a dialog opened on $T_TTY during the probe; nothing more typed"; return 3; }
-    b1=$(box_text "$scr") || b1=""
+    b1=$(box_text "$scr") || { b1=$b0; continue; }   # an unreadable box is never taken for an empty one
     [ "$b1" != "$b0" ] && break
   done
   if [ "$b1" = x ]; then
@@ -873,7 +873,18 @@ box_probe() { # box_probe <verb>: type one marker into the box, read it back, de
   fi
   be_key "$T_TTY" "$T_TAB" bs || { probe_log "$verb" "the tab is gone"; PROBE_BOX=unsure; return 3; }
   # wait until the marker is gone again, so nothing of the probe is left behind
-  for i in 1 2 3 4 5; do settle; b2=$(box_text "$(screen_now)") || b2=""; [ "$b2" != "$b1" ] && break; done
+  for i in 1 2 3 4 5; do
+    settle; scr=$(screen_now)
+    b2=$(box_text "$scr") || { b2=$'\001'; continue; }
+    [ "$b2" != "$b1" ] && break
+  done
+  # pass only on a box read back now, with no dialog and no running turn on screen
+  if has_dialog "$scr" || is_busy "$scr" || [ "$b2" = $'\001' ]; then
+    PROBE_BOX=unsure
+    probe_log "$verb" "the box could not be read back after the probe"
+    note "the box on $T_TTY could not be read back after the probe (a dialog, a running turn or no box); nothing more typed"
+    return 3
+  fi
   if [ "$b2" != "$b0" ] && { [ "$PROBE_BOX" = draft ] || [ -n "$b2" ]; }; then
     # the draft (or the empty box) did not come back as it was: say so loudly, keep the tab
     PROBE_BOX=unsure
