@@ -12,7 +12,7 @@
 - **THEN** the entry decides its place
 
 ### Requirement: HOME-508 Regroup moves tabs
-`term.sh regroup` SHALL move each planned tab into its group's window (or the planned new window, the next tabs of the same group joining it) by `scripts/term/iterm-move.py` run with the interpreter `term.iterm_python` names (`.local/config`), bounded in time; it SHALL read each tab's screen first and move only a tab that is idle, shows a dialog or is a shell, printing `SKIP <tty>: <state>` for the rest and exiting 1 when any was skipped; without a mover it SHALL move nothing and exit 3; `--all` SHALL also plan live claude and codex tabs this home did not open, by their tag, else their folder's group; `--dry-run` SHALL move and tag nothing.
+`term.sh regroup` SHALL move each planned tab into its group's window (or the planned new window, the next tabs of the same group joining it) by `scripts/term/iterm-move.py` run with the interpreter `term.iterm_python` names (`.local/config`), bounded in time; it SHALL read each tab's screen first and move only a tab whose screen reads as idle or as an open dialog, printing `SKIP <tty>: <state>` for the rest (a screen the reader does not recognise included) and exiting 1 when any was skipped; without a mover it SHALL move nothing and exit 3; `--all` SHALL also plan live claude and codex tabs this home did not open, by their tag, else their folder's group; `--dry-run` SHALL move and tag nothing.
 
 #### Scenario: A busy tab and a draft
 - **WHEN** a tab to move runs a turn and another holds a draft
