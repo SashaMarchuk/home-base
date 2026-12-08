@@ -524,6 +524,15 @@ check "survey: a group taken from the folder is read again from today's keys" [ 
 jq 'map(.group_from = "explicit")' "$REG" > "$REG.x" && mv "$REG.x" "$REG"
 check "survey: a chosen group stays" [ "$(ts survey --json | jq -r 'select(.tty == "ttyr1") | .group')" = g2 ]
 
+# two groups that swap a tab each: a tab that moves is never the anchor of a later move
+reset
+live ttyr0 805 "$W1" "$S5" w2; live ttyr1 801 "$W1" "$S1" w1; live ttyr2 802 "$W1" "$S2" w1
+live ttyr3 803 "$W2" "$S3" w2; live ttyr4 804 "$W2" "$S4" w2; live ttyr6 806 "$W2" "$S6" w1
+ts adopt ttyr0 ttyr1 ttyr2 ttyr3 ttyr4 ttyr6 >/dev/null 2>&1
+check "regroup swap -> exit 0" [ "$(rc_of ts regroup)" = 0 ]
+check "regroup swap: every g1 tab is in w1" [ "$(cat "$(tabdir ttyr0)/window")" = w1 ]
+check "regroup swap: every g2 tab is in w2" [ "$(cat "$(tabdir ttyr6)/window")" = w2 ]
+
 # two tabs of one group leaving a shared window go into the same new window
 reset
 live ttyr1 801 "$W1" "$S1" w1; live ttyr2 802 "$W1" "$S2" w1; hand_tab ttyr3 803 "claude --model opus" "$W2" w1

@@ -416,7 +416,7 @@ cmd_forget() { # forget <session id> [--reason TEXT]: a lost entry that must not
 # ------------------------------------------------------------------ regroup
 
 cmd_regroup() {
-  local dry=0 all=0 rows plan tty sid k from to also tab scr st anchor moved=0 skipped=0 anchors="" rc
+  local dry=0 all=0 rows plan tty sid k from to also tab scr st anchor moved=0 skipped=0 anchors="" rc moving
   while [ $# -gt 0 ]; do
     case "$1" in --dry-run) dry=1; shift ;; --all) all=1; shift ;; *) die 2 "usage: regroup [--all] [--dry-run]" ;; esac
   done
@@ -458,6 +458,7 @@ $plan
 EOF
     return 0
   fi
+  moving=$(printf '%s\n' "$plan" | cut -d"$US" -f1 | paste -sd' ' -)
   while IFS=$US read -r tty sid k from to also tab anchor; do
     [ -n "$tty" ] || continue
     echo "MOVE $tty $sid group $k: window $from -> $to${also:+ (window $anchor also holds $also)}"
@@ -469,7 +470,9 @@ EOF
       anchor=$(printf '%s' "$anchors" | awk -F '\t' -v k="$k" '$1 == k { print $2; exit }')
       [ -n "$anchor" ] || anchor=new
     else
-      anchor=$(printf '%s\n' "$rows" | jq -r --arg w "$to" --arg y "$tty" 'select(.window == $w and .tty != $y) | .tty' | head -1)
+      # a tab that stays in that window: never one the plan moves (its window may already have changed)
+      anchor=$(printf '%s\n' "$rows" | jq -r --arg w "$to" --arg m "$moving" 'select(.window == $w and .kind != "shell") | .tty
+        | select(. as $y | ($m | split(" ") | index($y)) | not)' | head -1)
       [ -n "$anchor" ] || { echo "SKIP $tty: window $to has no tab left"; skipped=$((skipped + 1)); continue; }
     fi
     be_move "$anchor" "$tty" >/dev/null; rc=$?

@@ -1204,7 +1204,9 @@ classify_dir() { # classify_dir <dir> -> a configured group from the command ter
   [ -x "$cmd" ] || { note "term.classify: '$cmd' is not an executable; the folder stays in general"; return 1; }
   # the answer goes to a file, not a pipe: a child the command left running cannot hold open past the time limit
   f=$(mktemp "$LOCAL_DIR/classify.XXXXXX") || return 1
-  perl -e 'alarm shift; exec @ARGV' "${TERM_SH_CLASSIFY_WAIT:-20}" "$cmd" "$1" "$(groups_list | paste -sd, -)" > "$f" 2>/dev/null < /dev/null
+  # only an answer of a command that ended well counts (a failure or the time limit keeps general)
+  perl -e 'alarm shift; exec @ARGV' "${TERM_SH_CLASSIFY_WAIT:-20}" "$cmd" "$1" "$(groups_list | paste -sd, -)" > "$f" 2>/dev/null < /dev/null ||
+    { rm -f "$f"; return 1; }
   out=$(head -1 "$f" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'); rm -f "$f"
   [ -n "$out" ] && [ "$out" != general ] && group_known "$out" || return 1
   printf '%s\n' "$out"

@@ -344,6 +344,11 @@ check "classify: a failing command -> general" [ "$(jq -r --arg t "$t" '.[] | se
 reset "${GKEYS[@]}" "term.classify=$T/cls"
 cls 'sleep 30; echo g2'; t=$(TERM_SH_CLASSIFY_WAIT=1 opened "$OUT")
 check "classify: a command that hangs -> general" [ "$(jq -r --arg t "$t" '.[] | select(.tty == $t) | .group' "$REG")" = general ]
+cls 'echo g2; exit 1'; t=$(opened "$OUT")
+check "classify: a group printed by a command that then fails -> general" [ "$(jq -r --arg t "$t" '.[] | select(.tty == $t) | .group' "$REG")" = general ]
+reset "${GKEYS[@]}" "term.classify=$T/cls"
+cls 'echo g2; sleep 30'; t=$(TERM_SH_CLASSIFY_WAIT=1 opened "$OUT")
+check "classify: a group printed before the time limit ran out -> general" [ "$(jq -r --arg t "$t" '.[] | select(.tty == $t) | .group' "$REG")" = general ]
 chmod -x "$T/cls"
 check "classify: a command that is not executable -> open still works" [ "$(rc_of ts open "$OUT")" = 0 ]
 check "classify: and says so" grep -q "not an executable" "$T/err"
