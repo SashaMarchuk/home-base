@@ -132,6 +132,14 @@ A home can split its work into units: parts of its domain, one folder each. It i
 
 The base reads only `UNIT.md`, and only its sentence. What else a unit holds, and how you keep it, is yours.
 
+## TODOs for later
+
+Say "add a TODO …" (or the phrase your home section names) and the `todo` skill saves it at once: an issue with the label `todo` and, when you gave a date, the first body line `Due: YYYY-MM-DD`. The reply is the link; any question comes after the save, and an unanswered one loses nothing.
+
+- `scripts/home-log new --label todo --due 2026-12-20 ...` is the same from a script.
+- `scripts/home-due` lists the TODOs whose date has come; `--apply` moves them to `status:ready`. Session start shows the list; the orchestrator's queue step and the daily `home-sweep` workflow run `--apply`.
+- Anything that can open an issue (a chat assistant with GitHub access, the GitHub app) can capture: the label `todo` and the `Due:` line are the whole contract. `home-due` also reports a `todo` issue that came without a status label or with a date it cannot read.
+
 ## Recommendations
 
 Some rules of the base are habits of work, not safety rules: the length of the final message, tab titles next to session ids, re-checking an action the owner was asked to do, review pages for approvals and others. They are recommendations: `recommendations.md` lists them, and each is marked `[rec: <id>]` where it is written. Turn one off or on with `rec.<id>=off` or `rec.<id>=on` in `home.config` (or `.local/config` for one machine); a key that is not set follows `rec.default`, and with that unset too, the recommendation is on, so a home made before 1.6.0 works as before. A new home made with `configure` is asked which ones it wants and turns on only those (`rec.default=off`). The session-start report names the ones that are off.
@@ -156,7 +164,7 @@ Git holds links and knowledge only. Never commit secrets or tokens, personal val
 |---|---|
 | `CLAUDE.md` | base block (rules, where things live), a fixed four-line buffer, then your home section |
 | `.claude/skills/` | `orchestrate`, `task`, `status`, `wiki`, `decide`, `configure`, `dreams`, `base-update` (`.agents/skills` is the same folder, for Codex) |
-| `scripts/` | `home-log`, `home-sweep`, `home-status`, `labels`, `limits`, `configure`, `base-update`, `unit`, `voice-collect`, `checks/run`, `hooks/`, `term/term.sh`, `tests/` |
+| `scripts/` | `home-log`, `home-sweep`, `home-due`, `home-status`, `labels`, `limits`, `configure`, `base-update`, `unit`, `voice-collect`, `checks/run`, `hooks/`, `term/term.sh`, `tests/` |
 | `.codex/` | `hooks.json`: the same hooks for Codex (the home's own `config.toml` sits beside it) |
 | `templates/` | the files `configure` writes into a home |
 | `base.manifest` | which paths the base owns and which stay in the base only |

@@ -2,7 +2,7 @@
 # Home
 
 ## What a home is
-- A home is a plain repo of rules, skills, scripts and a markdown wiki for one domain. A session opened here is that domain's orchestrator: before acting on any request, read `.claude/skills/orchestrate/SKILL.md`, then the skill for the request (`task`, `status`, `wiki`, `decide`, `dreams`, `base-update`). Every new request goes through `route` first (down the tree only).
+- A home is a plain repo of rules, skills, scripts and a markdown wiki for one domain. A session opened here is that domain's orchestrator: before acting on any request, read `.claude/skills/orchestrate/SKILL.md`, then the skill for the request (`task`, `todo`, `status`, `wiki`, `decide`, `dreams`, `base-update`). Every new request goes through `route` first (down the tree only).
 - Every task is a GitHub issue in the home that owns it. The issue is the only record of task and session state.
 - Git holds knowledge only: rules, decisions, wiki pages, links. Never session state, call copies, raw data or personal values.
 - Nothing runs as a service: no database, no daemon, no state file in git.
@@ -37,8 +37,8 @@ Text marked `[rec: <id>]` is a recommendation, not a hard rule (the list: `recom
 |---|---|
 | Settings: repo, tracker, board, labels, homes, limits, proactivity, dreams | `home.config` (committed), `.local/config` (this machine, overrides) |
 | The tree of homes: each home's domain, what belongs there and what does not (the same copy in every home) | `home-tree.md` (the home's own; template `templates/home-tree.md`) |
-| How to work: orchestrate, route, task, status, wiki, decide, configure, dreams, base-update | `.claude/skills/` (`.agents/skills` is the same folder) |
-| Record of work, sweep, combined status, labels, limits, base updates, checks, terminal helpers, voice transcripts, units | `scripts/` (`home-log`, `home-sweep`, `home-status`, `labels`, `limits`, `base-update`, `checks/run`, `term/term.sh`, `voice-collect`, `unit`) |
+| How to work: orchestrate, route, task, todo, status, wiki, decide, configure, dreams, base-update | `.claude/skills/` (`.agents/skills` is the same folder) |
+| Record of work, sweep, due TODOs, combined status, labels, limits, base updates, checks, terminal helpers, voice transcripts, units | `scripts/` (`home-log`, `home-sweep`, `home-due`, `home-status`, `labels`, `limits`, `base-update`, `checks/run`, `term/term.sh`, `voice-collect`, `unit`) |
 | Units (optional, when `units.dir` is set): one folder per part of the domain, its one sentence in `UNIT.md` | `<units.dir>/<slug>/` (the rest of the folder is the home's own) |
 | Knowledge: projects, systems, people, how-tos | `wiki/` (start at `wiki/index.md`) |
 | The owner's decisions, verbatim | `DECISIONS.md` (append-only) |

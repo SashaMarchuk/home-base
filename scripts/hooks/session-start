@@ -50,6 +50,11 @@ for name in $(grep -hoE '^homes\.[A-Za-z0-9_-]+\.repo' home.config .local/config
   cq=$(gh api "repos/$crepo/issues?state=open&labels=$clabel&per_page=20" --jq '.[] | "- \(.html_url | sub("https://github.com/"; "") | sub("/issues/"; "#")) \(.title)"' 2>/dev/null)
   [ -n "$cq" ] && { echo "Open questions in $name ($clabel):"; printf '%s\n' "$cq"; }
 done
+# TODOs whose date has come: report only (the orchestrator's queue step and the daily workflow move them).
+( "$HERE/home-due" > "$HOME_ROOT/.local/due.out" 2>/dev/null ) & dp=$!
+i=0; while kill -0 "$dp" 2>/dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
+if kill -0 "$dp" 2>/dev/null; then kill "$dp" 2>/dev/null; echo "due: timed out (run scripts/home-due)"
+elif [ -s .local/due.out ]; then echo "Due (the orchestrator moves these with scripts/home-due --apply):"; sed -n '1,12p' .local/due.out; fi
 ( "$HERE/home-sweep" > "$HOME_ROOT/.local/sweep.out" 2>/dev/null ) & sp=$!
 i=0; while kill -0 "$sp" 2>/dev/null && [ $i -lt 40 ]; do sleep 1; i=$((i + 1)); done
 if kill -0 "$sp" 2>/dev/null; then kill "$sp" 2>/dev/null; echo "sweep: timed out (run scripts/home-sweep)"; fi
