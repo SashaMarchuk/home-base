@@ -297,6 +297,13 @@ note" -f 'labels[]=todo' --jq .number)
   n9=$(gh api -X POST repos/test/due/issues -f title="future capture" -f "body=Due: 2027-01-05" -f 'labels[]=todo' --jq .number)
   "$HD" --apply >/dev/null
   gh api repos/test/due/issues/$n9 --jq '.labels[].name' | grep -qx status:inbox && ok || bad "--apply must give a future capture status:inbox"
+  # A claim made after the list was read is never undone: the move re-reads the issue first.
+  n10=$("$HL" new --title "raced" --body "w" --label todo --due 2026-12-30)
+  printf '#!/bin/sh\nfor a in "$@"; do case "$a" in *"issues/%s") [ -f "%s/raced" ] || { touch "%s/raced"; "%s" start %s --run-id racer >/dev/null 2>&1; } ;; esac; done\nexec "%s" "$@"\n' \
+    "$n10" "$T" "$T" "$HL" "$n10" "$SRC/scripts/tests/stubs/gh" > "$T/ghrace"; mkdir -p "$T/racebin"; mv "$T/ghrace" "$T/racebin/gh"; chmod +x "$T/racebin/gh"
+  out=$(HOME_DUE_TODAY=2026-12-30 PATH="$T/racebin:$PATH" "$HD" --apply)
+  [ "$(gh api repos/test/due/issues/$n10 --jq '[.labels[].name | select(startswith("status:"))] | join(",")')" = status:claimed ] && ok || bad "home-due must not undo a claim made after its list: $out"
+  printf '%s\n' "$out" | grep -q "#$n10 " && bad "home-due must not report a move it skipped: $out" || ok
   GH_STUB_FAIL_MATCH='issues\?state=open' expect "home-due exits 6 when GitHub fails" 6 "$HD"
   unset HOME_DUE_TODAY
 fi
