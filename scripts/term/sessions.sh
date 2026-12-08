@@ -36,6 +36,17 @@
 #                                    the tab is placed in the window named <name> as if it were a group, while
 #                                    its group (freeze record, thaw order, selectors) stays the one above. The
 #                                    window key of a tab ("place" in survey --json) is that name, else its group.
+#   term.role.<role>.first=on        the tab opens as the first tab of its window (needs the mover below)
+#   term.classify=<command>          for a folder no group's folders cover: "<command> <folder> <g1,g2,...>" prints
+#                                    one group; anything else, a failure or a timeout keeps general (open only)
+#   term.iterm_python=<path>         a Python with the iterm2 module: regroup and .first move tabs with it
+#                                    (scripts/term/iterm-move.py); unset, nothing moves
+# Layouts: orchestrators in one window and the rest by group (term.role.orchestrator.window=<name>); each
+# orchestrator first in its group's window (term.role.orchestrator.first=on, no window key); or any mix of groups.
+# The place tag: open, resume, thaw and reopen set the session variable user.home_place of a new tab to its
+# place, and regroup sets it on this home's live tabs. Every home's survey reads it, so a tab another home
+# opened counts by the place that home gave it, not by its folder (an orchestrator of another home stays in
+# the orchestrators' window). A tab without a tag counts by its folder's group.
 #
 # Session names: open, resume, thaw and reopen start a session with "--name <name>" (Claude Code shows it in
 # the prompt box, the /resume picker and the terminal title, so the tab title follows). The name is the
@@ -365,10 +376,11 @@ live_entry() { # live_entry <tty> <tab id> <pid> -> the open registry entry that
     '[.[] | select(.tty == $t and .closed == null and (.tab == null or .tab == $tab) and ((.pid // "") | tostring) == $p)] | last // empty'
 }
 
-tab_json() { # tab_json <tab id> <tty> <window> <procs> [title]: one JSON object for a live tab
-  local tab=$1 tty=$2 win=$3 procs=$4 title=${5:-} name pids n=0 pid="" kind=shell cmd="" cwd="" sid="" src=none
+tab_json() { # tab_json <tab id> <tty> <window> <procs> [title] [tag]: one JSON object for a live tab
+  # [tag]: the place another home's term.sh gave the tab (user.home_place); it speaks for a tab this home did not open
+  local tab=$1 tty=$2 win=$3 procs=$4 title=${5:-} tag=${6:-} place="" name pids n=0 pid="" kind=shell cmd="" cwd="" sid="" src=none
   local sf="" status="" prof="" pdir="" sname="" entry="" reg=false issue="" role="" adopted=false resume="" caller=false
-  local group="" gfrom="" stale=false ct="" moved=""
+  local group="" gfrom="" stale=false ct="" moved="" fgroup="" fgfrom=""
   name=$(launch_name)
   pids=$(tty_pids "$tty" "$name" "$procs")
   n=$(printf '%s\n' "$pids" | grep -c .)
@@ -432,17 +444,29 @@ EOF
     # a stale entry names another session: neither its role (a profile) nor its group speaks for this one
     [ "$stale" = true ] && role=""
     [ -n "$resume" ] || resume=$(resume_line "$cwd" "$cmd" "$prof" "$sid" "$role") || resume=""
-    group=""; [ "$stale" = true ] || group=$(printf '%s' "$entry" | jq -r '.group // empty' 2>/dev/null)
+    # a group the entry took from the folder follows today's folder keys; a chosen one (--group, classify) stays
+    group=""; [ "$stale" = true ] || group=$(printf '%s' "$entry" | jq -r 'select(.group_from != "cwd" and .group_from != "fallback") | .group // empty' 2>/dev/null)
     if [ -n "$group" ]; then gfrom=$(printf '%s' "$entry" | jq -r '.group_from // "registry"'); else read -r group gfrom <<EOF
 $(group_of_cwd "$cwd")
 EOF
     fi
   fi
+  # a codex tab keeps no group (freeze and thaw do not select it by group); its folder's group is reported apart,
+  # for regroup only, when a group's folders name it
+  fgroup=""
+  if [ "$kind" = codex ] && [ -z "$group" ] && [ -n "$cwd" ]; then
+    read -r fgroup fgfrom <<EOF
+$(group_of_cwd "$cwd")
+EOF
+    [ "$fgfrom" = cwd ] || fgroup=""
+  fi
   is_caller "$tty" && caller=true
+  place=$(role_window "$role")
+  if [ "$kind" != shell ] && [ -n "$tag" ] && { [ "$reg" = false ] || [ "$stale" = true ]; }; then place=$tag; fi
   jq -nc --arg tty "$tty" --arg win "$win" --arg tab "$tab" --arg pid "$pid" --arg kind "$kind" --argjson n "$n" \
     --arg cmd "$cmd" --arg sid "$sid" --arg src "$src" --arg prof "$prof" --arg pdir "$pdir" --arg status "$status" \
     --arg cwd "$cwd" --arg name "$sname" --argjson reg "$reg" --arg issue "$issue" --arg role "$role" \
-    --argjson adopted "$adopted" --arg resume "$resume" --argjson caller "$caller" --arg group "$group" --arg gfrom "$gfrom" --argjson stale "$stale" --arg moved "$moved" --arg place "$(role_window "$role")" --arg title "$title" \
+    --argjson adopted "$adopted" --arg resume "$resume" --argjson caller "$caller" --arg group "$group" --arg gfrom "$gfrom" --argjson stale "$stale" --arg moved "$moved" --arg place "$place" --arg tag "$tag" --arg fgroup "$fgroup" --arg title "$title" \
     '{tty: $tty, window: $win, tab: $tab, title: $title, pid: (if $pid == "" then null else ($pid | tonumber) end), kind: $kind,
       processes: $n, command: $cmd, session_id: (if $sid == "" then null else $sid end), id_from: $src,
       profile: $prof, profile_dir: $pdir, status: (if $status == "" then null else $status end), cwd: $cwd,
@@ -451,6 +475,8 @@ EOF
       resume: (if $resume == "" then null else $resume end), caller: $caller,
       group: (if $group == "" then null else $group end), group_from: (if $gfrom == "" then null else $gfrom end),
       place: (if $place != "" then $place elif $group == "" then null else $group end),
+      tag: (if $tag == "" then null else $tag end),
+      folder_group: (if $fgroup == "" then null else $fgroup end),
       registry_stale: $stale, moved_from: (if $moved == "" then null else $moved end)}'
 }
 
@@ -460,14 +486,26 @@ tab_title() { # tab_title <tab id> <be_titles output> -> the title the owner see
     perl -CSD -pe 's/^[\x{2800}-\x{28FF}\x{2700}-\x{27BF}\x{25A0}-\x{25FF}\x{2022}\x{00B7}*]\s+//; s/\s+\([A-Za-z0-9._-]+\)\s*$//; s/[\x00-\x1f\x7f]//g'
 }
 
+tab_tag() { # tab_tag <tab id> <be_tags output> -> the place tag of that tab (a plain name only), else nothing
+  printf '%s\n' "$2" | awk -F '\t' -v t="$1" '$1 == t && !f { print $2; f = 1 }' | grep -E '^[A-Za-z0-9][A-Za-z0-9 ._-]*$' || true
+}
+
+retry_read() { # retry_read <reader>: a read that fails while tabs open, close or move is tried again (3 tries)
+  local n=0 out
+  while [ $n -lt 3 ]; do out=$("$1" 2>/dev/null) && { printf '%s\n' "$out"; return 0; }; n=$((n + 1)); be_sleep 1; done
+  return 1
+}
+
 survey_json() { # one JSON line per live tab
-  local procs tab tty win titles
+  local procs tab tty win titles tags
   find_caller
   procs=$(be_procs)
-  titles=$(be_titles 2>/dev/null) || titles=""
+  titles=$(retry_read be_titles) || titles=""
+  if [ -n "${SURVEY_TAGS_READ:-}" ]; then tags=$SURVEY_TAGS   # the caller read them already (regroup plans on one read)
+  else tags=$(retry_read be_tags) || { tags=""; note "the place tags cannot be read; tabs count by their folders"; }; fi
   while read -r tab tty win; do
     [ -n "$tty" ] || continue
-    tab_json "$tab" "$tty" "${win:-}" "$procs" "$(tab_title "$tab" "$titles")"
+    tab_json "$tab" "$tty" "${win:-}" "$procs" "$(tab_title "$tab" "$titles")" "$(tab_tag "$tab" "$tags")"
   done <<EOF
 $(be_tabs)
 EOF

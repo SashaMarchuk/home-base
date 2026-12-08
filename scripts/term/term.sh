@@ -33,9 +33,15 @@
 #                                    -> reopens lost sessions after a reboot, one window per group
 #   term.sh forget <session_id> [--reason TEXT]
 #                                    -> closes a lost entry that must not be reopened (types nothing)
-#   term.sh regroup [--dry-run]      -> the plan to move registered tabs into their group's window, and out of
+#   term.sh regroup [--all] [--dry-run]
+#                                    -> moves registered tabs (--all: every live claude or codex tab, placed by its
+#                                       place tag, else its folder's group) into their group's window, and out of
 #                                       a window that also holds live sessions of another group or place ("-> new");
-#                                       moving is not supported by the iTerm2 AppleScript backend, so nothing moves
+#                                       prints MOVE, then MOVED or SKIP <tty>: <state> per tab; a tab that is busy,
+#                                       runs background work or holds a draft is never moved (exit 1 when one was
+#                                       skipped). Moving needs the mover: term.iterm_python in .local/config names a
+#                                       Python with the iterm2 module and iTerm2's Python API is on (iterm-move.py);
+#                                       without it nothing moves (exit 3). A real run also tags this home's tabs.
 #   term.sh survey --json            -> one JSON object per live tab: tty, window, tab, pid, kind (claude,
 #                                       codex or shell), session_id and where it came from, profile, status,
 #                                       cwd, registered, issue, role, resume line (null = resume: manual), caller,
@@ -401,6 +407,56 @@ OSA
   tmux_titles
 }
 
+be_tags() { # -> "<tab id> TAB <place>" for every iTerm2 session that carries the tag user.home_place; rc 1 when unreadable
+  # (the tag is a session variable any home's term.sh sets when it opens a tab: every home reads the same place)
+  local run
+  run=$(osascript -e 'application "iTerm2" is running' 2>/dev/null) || return 1
+  [ "$run" = true ] || return 0
+  osascript <<'OSA' || return 1
+set out to ""
+set sep to ASCII character 9
+tell application "iTerm2"
+  repeat with w in windows
+    repeat with t in tabs of w
+      repeat with s in sessions of t
+        tell s to set v to (variable named "user.home_place")
+        if v is not missing value and v is not "" then set out to out & (id of s) & sep & v & linefeed
+      end repeat
+    end repeat
+  end repeat
+end tell
+return out
+OSA
+}
+be_tag() { # be_tag <tty> <tab id> <place>: set the session variable user.home_place (nothing is typed); tmux panes are skipped
+  tmux_pane "$2" >/dev/null && return 0
+  [ "$(osascript - "/dev/$1" "$2" "$3" <<'OSA' 2>/dev/null
+on run argv
+  tell application "iTerm2"
+    repeat with w in windows
+      repeat with t in tabs of w
+        repeat with s in sessions of t
+          if (tty of s) is (item 1 of argv) and (id of s) is (item 2 of argv) then
+            tell s to set variable named "user.home_place" to (item 3 of argv)
+            return "TERM-SH-OK"
+          end if
+        end repeat
+      end repeat
+    end repeat
+  end tell
+  return "TERM-SH-NOTFOUND"
+end run
+OSA
+)" = TERM-SH-OK ]
+}
+be_move() { # be_move <anchor tty|new> <tty> [first]: move a tab by the iTerm2 Python API (term.iterm_python); rc 3 = no mover
+  local py
+  py=$(local_cfg term.iterm_python); case "$py" in "~/"*) py="$HOME/${py#\~/}" ;; esac
+  [ -n "$py" ] && [ -x "$py" ] || return 3
+  case "$1$2" in tmux:*) return 3 ;; esac
+  # bounded: a refused or hung API call never blocks the caller for long
+  perl -e 'alarm shift; exec @ARGV' "${TERM_SH_MOVE_WAIT:-30}" "$py" -I "$TERM_SH_DIR/iterm-move.py" "$1" "$2" ${3:+--first}
+}
 be_front_window() { # -> id of the frontmost window
   iterm_running || return 1
   osascript -e 'tell application "iTerm2" to return id of current window' 2>/dev/null
@@ -1170,6 +1226,17 @@ launch_command() { # launch_command <launch line> -> the command a new tab start
   printf "%s -lic 'eval \"\$(printf %%s %s | %s -e \"print pack(q(H*),<STDIN>)\")\"; exec %s -l'\n" "$sh" "$hex" "$perl" "$sh"
 }
 
+entry_place() { # entry_place <session id> -> the window key of its registry entry: its role's window, else its group
+  local role g
+  role=$(reg_read -r --arg s "$1" '[.[] | select(.session_id == $s)] | last | .role // ""')
+  g=$(role_window "$role"); [ -n "$g" ] || g=$(reg_read -r --arg s "$1" '[.[] | select(.session_id == $s)] | last | .group // ""')
+  printf '%s\n' "$g"
+}
+tag_entry() { # tag_entry <session id> <tty> <tab id>: tag the tab with its place so every home reads it; a failure is a note only
+  local p
+  p=$(entry_place "$1"); [ -n "$p" ] || return 0
+  be_tag "$2" "$3" "$p" || note "tab $2 not tagged with its place '$p'"
+}
 launch_tab() { # launch_tab <sid> <command line> <match> [<window id>|new|current] [process name] [prompt word]: open, record tty/tab/window/pid, print the triple
   # <command line> is the command and its options; [prompt word] is the brief or message as one shell word
   # (built by the caller with shq), added last, after the name
@@ -1186,6 +1253,7 @@ EOF
   # a tab that opened is always named on stdout ("<sid> <tty> -"), also when the registry cannot record it
   reg_set "$sid" '{tab: $tab, tty: $tty, window: (if $w == "" then null else $w end)}' --arg tab "$tab" --arg tty "$tty" --arg w "${win:-}" ||
     { echo "$sid $tty -"; die 3 "tab $tty opened but the registry could not be updated; close it by hand"; }
+  tag_entry "$sid" "$tty" "$tab"
   pid=$(find_pid "$tty" "$3" "$name") || {
     reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"
     die 5 "tab $tty opened but no process matching the launch appeared; marked closed"
@@ -1216,7 +1284,7 @@ record_profile() { # record_profile <sid> <pid> <role> <dir>: the resume line na
 
 cmd_open() {
   local dir="" issue="" role=worker brief="" brief_file="" sid prefix line resume match entry group="" gfrom win=current out
-  local name="" place="" prompt tmux=0
+  local name="" place="" prompt tmux=0 tty
   [ $# -ge 1 ] || die 2 "usage: open <dir> [--issue N] [--role worker|orchestrator] [--group G] [--name T] [--tmux] [--brief T|--brief-file F]"
   dir=$1; shift
   while [ $# -gt 0 ]; do
@@ -1250,6 +1318,7 @@ cmd_open() {
     if [ -z "$group" ]; then read -r group gfrom <<EOF
 $(group_of_cwd "$dir")
 EOF
+      [ "$gfrom" = fallback ] && out=$(classify_dir "$dir") && { group=$out; gfrom=classify; }
     fi
     place=$group
   fi
@@ -1279,7 +1348,29 @@ EOF
   out=$(launch_tab "$sid" "$line" "$match" "$win" "" "$prompt") || exit $?
   record_profile "$sid" "${out##* }" "$role" "$dir"
   [ -n "$place" ] && [ "$win" = new ] && { cache_window "$place" "$(reg_read -r --arg s "$sid" '.[] | select(.session_id == $s) | .window // empty')" || note "window not cached"; }
+  # term.role.<role>.first=on: the tab becomes the first tab of its window (needs the mover; else it stays last)
+  if [ "$(local_cfg "term.role.$role.first")" = on ] && [ "$tmux" = 0 ] && [ -n "$place" ]; then
+    tty=$(printf '%s' "$out" | awk '{ print $2 }')
+    be_move "$tty" "$tty" first >/dev/null 2>&1 || note "tab $tty stays last in its window (no mover: term.iterm_python)"
+  fi
   echo "$out"
+}
+
+classify_dir() { # classify_dir <dir> -> a configured group from the command term.classify names, for a folder no group's folders cover
+  # The command gets the folder and the groups (comma-separated) and prints one group name; anything else,
+  # a failure or no answer in TERM_SH_CLASSIFY_WAIT seconds (default 20) keeps the general fallback.
+  local cmd out f
+  cmd=$(local_cfg term.classify); case "$cmd" in "~/"*) cmd="$HOME/${cmd#"~/"}" ;; esac
+  [ -n "$cmd" ] || return 1
+  [ -x "$cmd" ] || { note "term.classify: '$cmd' is not an executable; the folder stays in general"; return 1; }
+  # the answer goes to a file, not a pipe: a child the command left running cannot hold open past the time limit
+  f=$(mktemp "$LOCAL_DIR/classify.XXXXXX") || return 1
+  # only an answer of a command that ended well counts (a failure or the time limit keeps general)
+  perl -e 'alarm shift; exec @ARGV' "${TERM_SH_CLASSIFY_WAIT:-20}" "$cmd" "$1" "$(groups_list | paste -sd, -)" > "$f" 2>/dev/null < /dev/null ||
+    { rm -f "$f"; return 1; }
+  out=$(head -1 "$f" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'); rm -f "$f"
+  [ -n "$out" ] && [ "$out" != general ] && group_known "$out" || return 1
+  printf '%s\n' "$out"
 }
 
 whole_number() { # whole_number <value> <option>: a plain number of 1 to 6 digits, else exit 2 (it reaches shell arithmetic)

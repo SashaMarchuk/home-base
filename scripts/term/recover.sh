@@ -416,32 +416,94 @@ cmd_forget() { # forget <session id> [--reason TEXT]: a lost entry that must not
 # ------------------------------------------------------------------ regroup
 
 cmd_regroup() {
-  local dry=0 rows plan
+  local dry=0 all=0 rows plan tty sid k from to also tab scr st anchor moved=0 skipped=0 anchors="" rc moving
   while [ $# -gt 0 ]; do
-    case "$1" in --dry-run) dry=1; shift ;; *) die 2 "usage: regroup [--dry-run]" ;; esac
+    case "$1" in --dry-run) dry=1; shift ;; --all) all=1; shift ;; *) die 2 "usage: regroup [--all] [--dry-run]" ;; esac
   done
   need_helpers
+  # without the place tags another home's tabs would count by their folders: plan nothing rather than plan wrong
+  SURVEY_TAGS=$(retry_read be_tags) || die 4 "the place tags cannot be read; nothing planned (run regroup again)"
+  SURVEY_TAGS_READ=1
   rows=$(survey_json)
-  # the group's window: the one holding most of its live tabs (as open and thaw pick it); only registered live tabs move
-  # A window shared with live sessions of another group or place that stay there (tabs this home did not open count
-  # by their cwd's group; a registered tab planned to leave does not count) is no group's window: its registered
-  # tabs go to a new window ("-> new").
-  plan=$(printf '%s\n' "$rows" | jq -sr '
+  # The tabs that move: registered live tabs of this home; with --all every live claude or codex tab, placed by its
+  # registry entry, else by the place tag another home's term.sh gave it, else by its folder's group.
+  # The group's window: the one holding most of those tabs (as open and thaw pick it). A window shared with live
+  # sessions of another group or place that stay there (a tab planned to leave does not count) is no group's
+  # window: the tabs go to a new window ("-> new").
+  plan=$(printf '%s\n' "$rows" | jq -sr --argjson all "$all" '
     map(select((.window // "") | tostring | startswith("tmux:") | not))   # tmux panes have no window to move to
-    | [.[] | select(.registered and (.registry_stale | not) and (.place // .group) != null) | . + {k: (.place // .group)}] as $t
+    # a tab is placed for sure by this home'"'"'s entry, a place tag or a folder a group names; a tab that is general only
+    # because no group names its folder is neither moved nor counted (another home may know it)
+    | map(. + {sure: ((.registered and (.registry_stale | not)) or .tag != null or .group_from == "cwd" or .group_from == "explicit" or .group_from == "classify" or .folder_group != null)})
+    | [.[] | select((.place // .group // .folder_group) != null and .kind != "shell"
+        and ((.registered and (.registry_stale | not)) or ($all == 1 and .sure))) | . + {k: (.place // .group // .folder_group)}] as $t
     | ($t | group_by(.k) | map({key: .[0].k, value: (group_by(.window) | map({w: .[0].window, n: length}) | sort_by(-.n) | .[0].w)}) | from_entries) as $win
     | [$t[] | select(.window != $win[.k]) | .tty] as $leaving
-    | [.[] | select(.kind != "shell" and (.place // .group) != null) | select(.tty as $y | $leaving | index($y) | not)
-        | {window, k: (.place // .group)}] as $all
+    | [.[] | select(.kind != "shell" and .sure and (.place // .group // .folder_group) != null) | select(.tty as $y | $leaving | index($y) | not)
+        | {window, k: (.place // .group // .folder_group)}] as $all
     | $t[] | . as $r
     | ([$all[] | select(.window == $win[$r.k] and .k != $r.k) | .k] | unique) as $others
     | (if ($others | length) > 0 then "new" else $win[.k] end) as $to
     | select(.window != $to)
-    | "MOVE \(.tty) \(.session_id // "-") group \(.k): window \(.window) -> \($to)"
-      + (if ($others | length) > 0 then " (window \($win[.k]) also holds \($others | join(", ")))" else "" end)')
-  if [ -z "$plan" ]; then echo "every registered tab is in its group's window"; return 0; fi
-  printf '%s\n' "$plan"
-  [ "$dry" = 1 ] && return 0
-  note "the iTerm2 AppleScript backend cannot move a tab to another window; nothing was moved (move these tabs by hand)"
-  return 3
+    | [.tty, (.session_id // "-"), .k, .window, $to, ($others | join(", ")), .tab, $win[.k]] | join("\u001f")')
+  [ "$dry" = 1 ] || tag_own "$rows"
+  if [ -z "$plan" ]; then
+    if [ "$all" = 1 ]; then echo "every live tab is in its group's window"; else echo "every registered tab is in its group's window"; fi
+    return 0
+  fi
+  if [ "$dry" = 1 ]; then
+    while IFS=$US read -r tty sid k from to also tab anchor; do
+      echo "MOVE $tty $sid group $k: window $from -> $to${also:+ (window $anchor also holds $also)}"
+    done <<EOF
+$plan
+EOF
+    return 0
+  fi
+  moving=$(printf '%s\n' "$plan" | cut -d"$US" -f1 | paste -sd' ' -)
+  while IFS=$US read -r tty sid k from to also tab anchor; do
+    [ -n "$tty" ] || continue
+    echo "MOVE $tty $sid group $k: window $from -> $to${also:+ (window $anchor also holds $also)}"
+    # read the box first: a tab with a running turn, background work or a draft is never moved (rule 10)
+    if ! scr=$(be_screen "$tty" "$tab"); then echo "SKIP $tty: the tab is gone"; skipped=$((skipped + 1)); continue; fi
+    st=$(state_of "$scr")
+    # only a screen read as an agent's (an empty box, or a dialog) moves; "shell" here means the reader did not
+    # recognise the screen (shell tabs are never planned), so it is skipped like a draft
+    case "$st" in idle|dialog) ;; shell) echo "SKIP $tty: the screen is not recognised"; skipped=$((skipped + 1)); continue ;;
+      *) echo "SKIP $tty: $st"; skipped=$((skipped + 1)); continue ;; esac
+    if [ "$to" = new ]; then   # the first tab of a group opens the new window; the next ones of that group join it
+      anchor=$(printf '%s' "$anchors" | awk -F '\t' -v k="$k" '$1 == k { print $2; exit }')
+      [ -n "$anchor" ] || anchor=new
+    else
+      # a tab that stays in that window: never one the plan moves (its window may already have changed)
+      anchor=$(printf '%s\n' "$rows" | jq -r --arg w "$to" --arg m "$moving" 'select(.window == $w and .kind != "shell") | .tty
+        | select(. as $y | ($m | split(" ") | index($y)) | not)' | head -1)
+      [ -n "$anchor" ] || { echo "SKIP $tty: window $to has no tab left"; skipped=$((skipped + 1)); continue; }
+    fi
+    be_move "$anchor" "$tty" >/dev/null; rc=$?
+    if [ "$rc" = 3 ] && [ "$moved" = 0 ]; then
+      note "no tab mover (term.iterm_python in .local/config, iTerm2 with its Python API on); nothing was moved (move these tabs by hand)"
+      return 3
+    fi
+    if [ "$rc" = 5 ]; then echo "SKIP $tty: its tab is split into panes"; skipped=$((skipped + 1)); continue; fi
+    if [ "$rc" != 0 ]; then echo "SKIP $tty: the move failed (exit $rc)"; skipped=$((skipped + 1)); continue; fi
+    [ "$anchor" = new ] && anchors="$anchors$k	$tty
+"
+    moved=$((moved + 1)); echo "MOVED $tty"
+    be_sleep "$SETTLE"   # the terminal settles before the next read: a read right after a move can miss tabs
+  done <<EOF
+$plan
+EOF
+  echo "$moved moved, $skipped skipped"
+  [ "$skipped" = 0 ]
+}
+
+tag_own() { # tag_own <survey rows>: tag each registered live tab of this home with its place, so every home reads it
+  local tty tab p
+  while IFS=$'\t' read -r tty tab p; do
+    [ -n "$p" ] || continue
+    be_tag "$tty" "$tab" "$p" || note "tab $tty not tagged with its place '$p'"
+  done <<EOF
+$(printf '%s\n' "$1" | jq -r 'select(.registered and (.registry_stale | not) and .kind != "shell" and (.place // .group // .folder_group) != null
+    and .tag != (.place // .group // .folder_group)) | [.tty, .tab, (.place // .group // .folder_group)] | @tsv')
+EOF
 }

@@ -299,6 +299,60 @@ check "role window: works without term.groups (a new window, not the current one
 t=$(opened "$W1")
 check "role window: without term.groups a worker still uses the current window" [ "$(win_of "$t")" = w3 ]
 
+# the place tag: every tab open starts carries its place, so another home reads it
+reset "${GKEYS[@]}" "$RW"
+hand_tab ttyg1 701 "claude" "$W1" w7; sess_file work 701 "$S1" idle "$W1"
+t1=$(opened "$HC" --role orchestrator); t2=$(opened "$W1/sub")
+check "tag: an orchestrator's tab is tagged with the role window" [ "$(cat "$(tabdir "$t1")/place")" = Orchestrators ]
+check "tag: a worker's tab is tagged with its group" [ "$(cat "$(tabdir "$t2")/place")" = g1 ]
+check "tag: no key was typed to tag" [ -z "$(keys "$t1")$(keys "$t2")" ]
+s=$(closed_entry "$t2"); rm -f "$TERM_FAKE_DIR/tagged"
+ts resume "$s" --silent >/dev/null 2>&1
+check "tag: resume tags the reopened tab" grep -q " g1$" "$TERM_FAKE_DIR/tagged"
+reset "$RW"; printf 'w3' > "$TERM_FAKE_DIR/front-window"
+t=$(opened "$W1")
+check "tag: a tab with no place (no groups, no role window) is not tagged" [ ! -f "$(tabdir "$t")/place" ]
+
+# term.role.<role>.first=on: the orchestrator becomes the first tab of its group's window
+reset "${GKEYS[@]}" term.role.orchestrator.first=on
+hand_tab ttyg1 701 "claude" "$W1" w7; sess_file work 701 "$S1" idle "$W1"
+t=$(opened "$W1" --role orchestrator)
+check "first: the orchestrator opens in its group's window" [ "$(win_of "$t")" = w7 ]
+check "first: it is moved to the first place there" [ "$(cat "$TERM_FAKE_DIR/moves")" = "$t w7 first" ]
+t=$(opened "$W1/sub")
+check "first: a worker is not moved" [ "$(grep -c . "$TERM_FAKE_DIR/moves")" = 1 ]
+: > "$TERM_FAKE_DIR/no-mover"
+check "first: without a mover the open still succeeds" [ "$(rc_of ts open "$W1" --role orchestrator)" = 0 ]
+check "first: and says the tab stays last" grep -q "stays last" "$T/err"
+
+# term.classify: a folder no group covers is classified by the command, checked against the groups
+OUT="$T/elsewhere"; mkdir -p "$OUT"
+cls() { printf '#!/bin/sh\n%s\n' "$1" > "$T/cls"; chmod +x "$T/cls"; }
+reset "${GKEYS[@]}" "term.classify=$T/cls"
+hand_tab ttyg2 702 "claude" "$W2" w8; sess_file work 702 "$S2" idle "$W2"
+cls 'echo "$1 $2" > '"$T"'/cls.args; echo g2'
+t=$(opened "$OUT")
+check "classify: the folder goes to the group the command names" [ "$(win_of "$t")" = w8 ]
+check "classify: group and source recorded" [ "$(jq -r --arg t "$t" '.[] | select(.tty == $t) | .group + " " + .group_from' "$REG")" = "g2 classify" ]
+check "classify: the command got the folder and the groups" [ "$(cat "$T/cls.args")" = "$(cd "$OUT" && pwd -P) g1,g2,wide,general" ]
+rm -f "$T/cls.args"; t=$(opened "$W1")
+check "classify: a folder a group covers never asks the command" [ ! -f "$T/cls.args" ]
+cls 'echo nope'; t=$(opened "$OUT")
+check "classify: an unknown group -> general" [ "$(jq -r --arg t "$t" '.[] | select(.tty == $t) | .group + " " + .group_from' "$REG")" = "general fallback" ]
+cls 'exit 1'; t=$(opened "$OUT")
+check "classify: a failing command -> general" [ "$(jq -r --arg t "$t" '.[] | select(.tty == $t) | .group' "$REG")" = general ]
+reset "${GKEYS[@]}" "term.classify=$T/cls"
+cls 'sleep 30; echo g2'; t=$(TERM_SH_CLASSIFY_WAIT=1 opened "$OUT")
+check "classify: a command that hangs -> general" [ "$(jq -r --arg t "$t" '.[] | select(.tty == $t) | .group' "$REG")" = general ]
+cls 'echo g2; exit 1'; t=$(opened "$OUT")
+check "classify: a group printed by a command that then fails -> general" [ "$(jq -r --arg t "$t" '.[] | select(.tty == $t) | .group' "$REG")" = general ]
+reset "${GKEYS[@]}" "term.classify=$T/cls"
+cls 'echo g2; sleep 30'; t=$(TERM_SH_CLASSIFY_WAIT=1 opened "$OUT")
+check "classify: a group printed before the time limit ran out -> general" [ "$(jq -r --arg t "$t" '.[] | select(.tty == $t) | .group' "$REG")" = general ]
+chmod -x "$T/cls"
+check "classify: a command that is not executable -> open still works" [ "$(rc_of ts open "$OUT")" = 0 ]
+check "classify: and says so" grep -q "not an executable" "$T/err"
+
 # ---------------------------------------------------------------- freeze --hard
 FKEYS=("${GKEYS[@]}" "term.group.g2.home=peer" term.freeze.hard_grace=1 launch.profile_flag=-p)
 live() { # live <tty> <pid> <cwd> <window> <session id> [status]: a Claude Code tab with its session file
