@@ -1008,6 +1008,16 @@ printf '%s\n' "[ \"\$1\" = bs ] && { echo Allow this?; echo '  1. Yes'; echo 'En
 check "r19 dialog after the backspace -> send refuses to type, times out" [ "$(rc_of ts send "$TTY" "hello" --timeout 1)" = 5 ]
 check "r19 dialog after the backspace -> nothing sent, no Enter" sh -c '[ -z "$1" ] && ! printf "%s\n" "$2" | grep -q "key:cr"' _ "$(sent)" "$(keys)"
 check "r19 dialog after the backspace -> logged as unsure" grep -q '"box":"unsure"' "$HOME_ROOT/.local/box-log.jsonl"
+# park over a dialog with a draft under it: the dialog is cancelled, the box probed, the draft kept
+reset; new_tab --issue 21; issue 21 -; put box "under the dialog"; dialog 0
+check "r19 park, dialog over a draft -> exit 3 after the Esc" [ "$(rc_of ts park "$TTY")" = 3 ]
+check "r19 park, dialog over a draft -> draft kept" [ "$(cat "$(tabdir "$TTY")/box")" = "under the dialog" ]
+check "r19 park, dialog over a draft -> no /exit typed" not grep -qx /exit "$(tabdir "$TTY")/sent"
+check "r19 park, dialog over a draft -> session alive" alive "$PID"
+reset; new_tab --issue 21; issue 21 -; dialog 0
+out=$(ts park "$TTY" 2>/dev/null)
+check "r19 park, dialog over an empty box -> the box probed, parked" [ "${out##* }" = box=dialog+empty ]
+check "r19 parse: lower-case prose with enter and esc is no dialog" not sh -c '( TERM_SH_LIB=1; . "$1"; has_dialog "$(printf "%s\n" "press enter then esc to leave" "────" "❯ " "────")" ) 2>/dev/null' _ "$TERM_SH"
 # vim normal mode: a typed x would delete text, so nothing is typed
 reset; new_tab --issue 12; issue 12 final; put box "vim text"; put status "-- NORMAL --"
 check "r19 vim normal -> close refused" [ "$(rc_of ts close "$TTY")" = 3 ]

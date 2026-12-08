@@ -1025,6 +1025,13 @@ check "codex: close of the reopened tab without --adopt -> exit 3 (it stays the 
 check "codex: finished keeps it" [ "$(ts finished | awk -v t="$NT" '$1 == t { print $4 }')" = keep:owner-tab ]
 check "codex: close of the finished, mapped tab" ts close "$NT" --adopt
 check "codex: close typed the exit command" [ "$(sent "$NT" | head -1)" = /quit ]
+# a running Codex turn draws no marker on screen: its rollout log decides, and an unreadable one refuses (home#188)
+for st in busy unreadable; do
+  creset; codex_tab ttyx1 901; claim 31 "$C1"; mkdir -p "$TERM_FAKE_DIR/codex-turn"; printf '%s' "$st" > "$TERM_FAKE_DIR/codex-turn/$C1"
+  check "codex: turn $st -> park refused" [ "$(rc_of ts park ttyx1 --adopt --issue 31)" = 3 ]
+  check "codex: turn $st -> nothing typed" [ -z "$(keys ttyx1)" ]
+  check "codex: turn $st -> the session runs on" [ -d "$TERM_FAKE_DIR/proc/901" ]
+done
 creset; hand_tab ttyx1 901 "/opt/bin/codex" "$W1" w1 codex; claim 31 "$C1"
 check "codex: park of a tab without a thread id -> exit 3" [ "$(rc_of ts park ttyx1 --adopt --issue 31)" = 3 ]
 check "codex: close of a tab without a thread id -> exit 3" [ "$(rc_of ts close ttyx1 --adopt)" = 3 ]
