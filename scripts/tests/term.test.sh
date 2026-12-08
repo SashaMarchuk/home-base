@@ -951,6 +951,8 @@ check "r19 parse: Claude draft taller than the box is read, marked by its top ru
 check "r19 parse: Codex placeholder" [ "$(braw codex-placeholder.txt)" = "Ask Codex to do anything" ]
 check "r19 parse: Codex multi-line draft" [ "$(braw codex-multiline-draft.txt)" = "codex draft text
 codex line two" ]
+check "r19 parse: Codex draft after a blank line, cursor on the empty first line (Codex review P1)" [ "$(braw codex-blank-line-draft.txt)" = "hidden draft text" ]
+check "r19 parse: Codex composer with no blank line under it is no box" not sh -c '( TERM_SH_LIB=1; . "$1"; box_lines "$(printf "%s\n" "x" "› typed" "  more")" ) 2>/dev/null' _ "$TERM_SH"
 check "r19 parse: a Codex dialog option is no box" not braw codex-dialog.txt
 check "r19 parse: a Codex dialog is a dialog" bdialog codex-dialog.txt
 check "r19 parse: a Codex idle screen is no dialog" not bdialog codex-placeholder.txt

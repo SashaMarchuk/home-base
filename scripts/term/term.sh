@@ -566,8 +566,8 @@ box_raw() { # box_raw <screen> -> the input box's lines as drawn, prompt charact
   # Claude Code: the lines between the last two rules, the first one starting with the prompt; a draft taller
   # than the box draws its top rule as "─── ↑ N more ───" and the first line shown is no prompt line (the
   # rule itself is printed first, so the text is never mistaken for the whole draft). Codex: the last
-  # "›" line near the bottom and the indented lines under it, up to a blank line; a "› 1." line is a
-  # dialog option, never a box.
+  # "›" line near the bottom down to the last blank line above the footer; a "› 1." line is a dialog
+  # option, never a box.
   printf '%s\n' "$1" | LC_ALL=C awk -v R="$RULE" -v P="$PROMPT" -v C="$CODEX_PROMPT" -v U="$UPARROW" '
     { L[NR] = $0 }
     function strip(s) { sub(/^[ \t]+/, "", s); return s }
@@ -582,13 +582,19 @@ box_raw() { # box_raw <screen> -> the input box's lines as drawn, prompt charact
           if (more) print t
           for (i = r1 + 1; i < r2; i++) { s = L[i]; if (i == r1 + 1 && index(strip(s), P) == 1) { s = strip(s); s = substr(s, length(P) + 1) } print s }
           exit 0 } }
+      # no rules: a prompt line near the bottom and every line under it (its end is not drawn, so a line
+      # under it may belong to the draft: more text read only makes the probe refuse, never pass)
       for (i = NR; i >= 1 && i > NR - 8; i--) { s = strip(L[i])
-        if (index(s, P) == 1) { print substr(s, length(P) + 1); exit 0 } }
+        if (index(s, P) == 1) { print substr(s, length(P) + 1); for (j = i + 1; j <= NR; j++) print L[j]; exit 0 } }
+      # Codex: the composer runs from its "›" line down to the last blank line above the footer; blank lines
+      # inside a draft are part of it. No blank line under the "›" line: its end is unknown, so no box
       for (i = NR; i >= 1 && i > NR - 12; i--) { s = strip(L[i])
         if (index(L[i], C) == 1) {
           s = substr(L[i], length(C) + 1); if (strip(s) ~ /^[0-9]+\./) exit 1
+          k = 0; for (j = NR; j > i; j--) if (L[j] ~ /^[ \t]*$/) { k = j; break }
+          if (!k) exit 1
           print s
-          for (j = i + 1; j <= NR && L[j] !~ /^[ \t]*$/ && L[j] ~ /^[ \t]/; j++) print L[j]
+          for (j = i + 1; j < k; j++) print L[j]
           exit 0 } }
       exit 1
     }'
