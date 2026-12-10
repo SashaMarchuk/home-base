@@ -1,0 +1,14 @@
+## Why
+A finished task ends with a final home-log record and a question whose first answer is the read word («Прочитав»). The tab then waited until an orchestrator ran `term.sh finished` at its next status, and closed only `closable` tabs. On 10.12 such tabs stayed open for hours (home#194, home#196). The owner wants a reliable engine that closes every session that truly finished, on Claude Code and on Codex, also for sessions with a very large context, without a daemon (home#196).
+
+## What Changes
+- New HOME-530: `scripts/hooks/close-signal`, a Claude Code and Codex hook. The owner's read answer (the read word as the only answer, no note; or the read word typed as a prompt) marks the session, but only when this session's run wrote its final home-log record after its last prompt. The next turn end (Stop) with no background task or cron starts one detached `term.sh autoclose`. Any other prompt, a cross-session message too, drops the mark. The model never has to remember anything: the hook writes the signal.
+- New HOME-531: `home-log finish` records the time of the run's final record in `.local/finished/<run>`.
+- New HOME-532: `term.sh autoclose <session id> --tty T --pid P`: one shot, detached, refused inside a session. It proves the tab still runs that session, waits `term.close_on_read.grace` seconds, then runs `close` with every check and the box probe (a busy tab is waited for one minute, never interrupted). A tab this home opened closes as `close` does; another tab (the owner's own, a Codex tab) closes with `--adopt`, since the read answer was typed in that very tab (`term.close_on_read.owner_tabs`, default on). Each result goes to `.local/close/log.jsonl` with the seconds since the answer.
+- New HOME-533: `term.sh open` (and every Claude Code launch through it) adds the close-signal hooks with `--settings`, so a session started outside the home gets them too.
+- New HOME-534: `finished --json` gives `minutes` since the session's status last changed (Claude Code session file), and the orchestrate skill escalates a tab that waits at a question or without a final record for `term.escalate_after` minutes (default 60).
+- The orchestrator's `finished --probe` pass (HOME-525) stays the fallback for tabs without the hooks.
+
+## Impact
+- `scripts/hooks/close-signal` (new), `scripts/home-log` (finish), `scripts/term/term.sh` (autoclose, launch, finished --json), `templates/settings.json`, `.codex/hooks.json`, the orchestrate skill, `templates/home.config`, tests in `run.sh` (close-signal, home-log) and `term.test.sh`.
+- A home adds the three hook lines of `templates/settings.json` to its `.claude/settings.json` by hand (base-update says so). Codex asks to trust the two new hooks once per home ("Hooks need review"); until then Codex tabs fall back to the orchestrator.

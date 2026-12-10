@@ -24,6 +24,9 @@
 #                                       from the checks of close; read only (no key, no write, nothing closed);
 #                                       --probe: a tab whose only doubt is text in its box (unsure:box) gets the box
 #                                       probe (one x, rule 19): empty or suggestion -> closable, a draft -> keep:draft
+#   term.sh autoclose <session_id> --tty T --pid P [--read-at S]
+#                                    -> one shot, started detached by scripts/hooks/close-signal after the owner's read
+#                                       answer; never by hand, refused inside a session; it runs close itself
 #   term.sh survey [--cwd DIR]       -> "<tty> <pid|-> <claude|codex|shell> <session_id|-> <cwd>" per live tab; the id
 #                                       is the registry's only while its entry names that tab and that process, else -;
 #                                       codex only for a Codex tab whose registry entry names its one codex process
@@ -1241,6 +1244,16 @@ tag_entry() { # tag_entry <session id> <tty> <tab id>: tag the tab with its plac
   p=$(entry_place "$1"); [ -n "$p" ] || return 0
   be_tag "$2" "$3" "$p" || note "tab $2 not tagged with its place '$p'"
 }
+close_signal_settings() { # " --settings '<json>'": the close-signal hooks for a Claude Code tab in any folder; empty when off
+  # A session started outside the home does not read the home's .claude/settings.json; these hooks reach it anyway.
+  local c
+  [ "$(cfg term.close_on_read on)" = on ] || return 0
+  c="$(shq "$TERM_SH_DIR/../hooks/close-signal")"
+  printf ' --settings %s' "$(shq "$(jq -cn --arg c "$c" '{hooks: {
+    PostToolUse: [{matcher: "AskUserQuestion", hooks: [{type: "command", command: $c}]}],
+    UserPromptSubmit: [{hooks: [{type: "command", command: $c}]}],
+    Stop: [{hooks: [{type: "command", command: $c}]}]}}')")"
+}
 launch_tab() { # launch_tab <sid> <command line> <match> [<window id>|new|current] [process name] [prompt word]: open, record tty/tab/window/pid, print the triple
   # <command line> is the command and its options; [prompt word] is the brief or message as one shell word
   # (built by the caller with shq), added last, after the name
@@ -1248,6 +1261,7 @@ launch_tab() { # launch_tab <sid> <command line> <match> [<window id>|new|curren
   [ -n "$name" ] || name=$(launch_name)
   # a Claude Code session starts with its name (see "Session names" in sessions.sh); a Codex one as recorded
   [ "$name" = codex ] || line=$(named_line "$line" "$sid")
+  [ "$name" = codex ] || line="$line$(close_signal_settings)"
   [ -z "${6:-}" ] || line="$line $6"
   tabcmd=$(launch_command "$line") || { reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"; die 3 "no tab was opened"; }
   out=$(be_open "$tabcmd" "${4:-current}") || { reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"; die 4 "could not open a tab"; }
@@ -1771,6 +1785,79 @@ EOF
   F_VERDICT=closable
 }
 
+cmd_autoclose() { # autoclose <session id> --tty T --pid P [--read-at S]: the one-shot closer the close-signal hook starts
+  # It runs detached, outside every session, after the owner's read answer ended a turn. It proves the tab still
+  # runs that session, waits for the screen to settle, then runs close itself (every check, the box probe); a
+  # registered worker tab as close does it, any other tab (the owner's own, a Codex tab) with --adopt: the read
+  # answer typed in that very tab is the owner's word on it (term.close_on_read.owner_tabs, default on).
+  local sid tty="" pid="" ra="" fin repo issue lockd grace kind=claude reg sf ct out rc=1 i=0 args
+  [ $# -ge 1 ] || die 2 "usage: autoclose <session id> --tty T --pid P [--read-at S]"
+  sid=$1; shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --tty) tty=${2:-}; shift 2 ;;
+      --pid) pid=${2:-}; shift 2 ;;
+      --read-at) ra=${2:-}; shift 2 ;;
+      *) die 2 "autoclose: unknown option '$1'" ;;
+    esac
+  done
+  is_uuid "$sid" || die 2 "autoclose needs a session id"
+  printf '%s' "$tty" | grep -Eq '^[A-Za-z0-9]+$' || die 2 "autoclose needs --tty <tty>"
+  case "$pid" in ''|*[!0-9]*) die 2 "autoclose needs --pid N" ;; esac
+  case "$ra" in ''|*[!0-9]*) ra=$(date +%s) ;; esac
+  need_helpers; find_caller
+  [ "$IN_SESSION" = 0 ] || die 3 "autoclose runs only detached from the close-signal hook, never inside a session"
+  [ "$(cfg term.close_on_read on)" = on ] || die 3 "term.close_on_read is off"
+  fin="$LOCAL_DIR/finished/$sid"
+  [ -f "$fin" ] || die 3 "run $sid has no final record here ($fin)"
+  repo=$(sed -n 's/^repo=//p' "$fin" | head -1); issue=$(sed -n 's/^issue=//p' "$fin" | head -1)
+  printf '%s' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' && case "$issue" in ''|*[!0-9]*) false ;; esac ||
+    die 3 "the final record of run $sid cannot be read"
+  mkdir -p "$LOCAL_DIR/close"; lockd="$LOCAL_DIR/close/$sid.lock"
+  mkdir "$lockd" 2>/dev/null || die 3 "another closer runs for $sid"
+  ac_end() { # ac_end <result>: one log line (the seconds since the read answer), the lock dropped
+    jq -cn --arg s "$sid" --arg t "$tty" --arg r "$1" --argjson at "$(date +%s)" --argjson ra "$ra" \
+      '{time: $at, session: $s, event: "autoclose", tty: $t, result: $r, seconds: ($at - $ra)}' >> "$LOCAL_DIR/close/log.jsonl" 2>/dev/null
+    rmdir "$lockd" 2>/dev/null; echo "$1"
+  }
+  grace=$(cfg term.close_on_read.grace 10); case "$grace" in ''|*[!0-9]*) grace=10 ;; esac
+  sleep "$grace"   # the turn's last lines and the box (a suggestion is drawn after the turn) settle
+  # the tab still runs the session that answered: the same process on the same tty, holding that session id
+  [ "$(be_pid_tty "$pid" 2>/dev/null)" = "$tty" ] || { ac_end "kept: the session process left $tty"; return 0; }
+  [ "$(first_base "$(be_pid_cmd "$pid" 2>/dev/null)")" = codex ] && kind=codex
+  if [ "$kind" = codex ]; then
+    ct=$(codex_thread "$tty" "$pid") && [ "${ct%%"$US"*}" = "$sid" ] || { ac_end "kept: the Codex tab on $tty has no record of thread $sid"; return 0; }
+  else
+    sf=$(session_of_pid "$pid") && [ "${sf%%"$US"*}" = "$sid" ] || { ac_end "kept: the process on $tty does not hold session $sid"; return 0; }
+  fi
+  reg=$(reg_read -r --arg t "$tty" --arg p "$pid" '[.[] | select(.closed == null and .tty == $t and ((.pid // "") | tostring) == $p)] | last
+    | if . == null then "" elif .adopted == true then "owner" else "worker" end')
+  args=(close "$tty" --issue "$issue" --repo "$repo")
+  if [ "$reg" != worker ]; then
+    [ "$(cfg term.close_on_read.owner_tabs on)" = on ] || { ac_end "kept: the owner's own tab (term.close_on_read.owner_tabs=off)"; return 0; }
+    args+=(--adopt)
+  fi
+  while :; do   # a turn still running is waited for (one minute at most), never interrupted
+    out=$("$TERM_SH_DIR/term.sh" "${args[@]}" 2>&1); rc=$?
+    case "$out" in *"a turn is running"*) [ $i -lt 6 ] || break; i=$((i + 1)); sleep 10 ;; *) break ;; esac
+  done
+  ac_end "$( [ $rc = 0 ] && echo closed || echo kept ): $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"
+}
+
+status_minutes() { # status_minutes <pid> -> whole minutes since the Claude Code session last changed its status (busy,
+  # idle, waiting at a question), from its session file; empty when unknown (a Codex tab, no file)
+  local d f t
+  case "$1" in ''|*[!0-9]*) return 0 ;; esac
+  while IFS= read -r d; do
+    f="$d/$1.json"; [ -f "$f" ] || continue
+    t=$(jq -r '(.statusUpdatedAt // .updatedAt // empty) | floor' "$f" 2>/dev/null) || continue
+    case "$t" in ''|*[!0-9]*) continue ;; esac
+    echo $(( ($(date +%s) - t / 1000) / 60 )); return 0
+  done <<EOF
+$(session_dirs)
+EOF
+}
+
 cmd_finished() { # which tabs of this home's registry close would accept; sends no key, writes nothing, closes nothing
   # --probe: a tab that passed every other check and shows text in its box (unsure:box) gets the box probe,
   # as close would run it: empty or suggestion -> closable, a draft -> keep:draft, else unsure:box stays
@@ -1789,8 +1876,9 @@ cmd_finished() { # which tabs of this home's registry close would accept; sends 
       if box_probe finished; then F_VERDICT=closable; elif [ "$PROBE_BOX" = draft ]; then F_VERDICT=keep:draft; fi
     fi
     if [ "$json" = 1 ]; then
-      printf '%s' "$e" | jq -c --arg v "$F_VERDICT" --arg r "$F_REPO" \
-        '{tty, session_id, issue, repo: (if $r == "" then null else $r end), role: (.role // "worker"), verdict: $v}'
+      printf '%s' "$e" | jq -c --arg v "$F_VERDICT" --arg r "$F_REPO" --arg m "$(status_minutes "$(printf '%s' "$e" | jq -r '.pid // ""')")" \
+        '{tty, session_id, issue, repo: (if $r == "" then null else $r end), role: (.role // "worker"), verdict: $v,
+          minutes: (if $m == "" then null else ($m | tonumber) end)}'
     else
       printf '%s' "$e" | jq -r --arg v "$F_VERDICT" '"\(.tty) \(.session_id) \(.issue // "-") \($v)"'
     fi
@@ -1922,6 +2010,7 @@ case "$VERB" in
   close) cmd_close "$@" ;;
   survey) cmd_survey "$@" ;;
   finished) cmd_finished "$@" ;;
+  autoclose) cmd_autoclose "$@" ;;
   freeze) cmd_freeze "$@" ;;
   thaw) cmd_thaw "$@" ;;
   reconcile) cmd_reconcile "$@" ;;

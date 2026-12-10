@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# close-signal: the owner's read answer closes a finished session. A Claude Code and Codex hook; it never
+# blocks a session and always exits 0. Off with term.close_on_read=off.
+#   PostToolUse (AskUserQuestion, Claude Code): the owner picked the read word (term.read_word) as the only
+#       answer, with no note, and this session's run wrote its final home-log record after its last prompt
+#       (.local/finished/<run>, written by home-log finish) -> the read mark .local/close/<session>.read
+#   UserPromptSubmit (both): a prompt that is exactly the read word marks the same way; any other prompt
+#       (a cross-session message too) records its time in .local/close/<session>.prompt and drops the mark
+#   Stop (both): the turn ended with the mark and no background task or cron -> the mark is used up and
+#       a detached one-shot "term.sh autoclose" closes the tab with every check of close and the box probe
+# What it decided goes to .local/close/log.jsonl. The session id comes from the hook's input only.
+set -u
+HERE=$(cd "$(dirname "$0")/.." && pwd -P)
+. "$HERE/lib/config"
+IN=$(cat 2>/dev/null) || IN=""
+cfg_has_home || exit 0
+[ "$(cfg term.close_on_read on)" = on ] || exit 0
+command -v jq >/dev/null 2>&1 || exit 0
+EV=$(printf '%s' "$IN" | jq -r '.hook_event_name // empty' 2>/dev/null)
+SID=$(printf '%s' "$IN" | jq -r '.session_id // empty' 2>/dev/null)
+printf '%s' "$SID" | grep -Eq '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' || exit 0
+D=$HOME_ROOT/.local/close
+mkdir -p "$D" 2>/dev/null || exit 0
+NOW=$(date +%s)
+
+read_word() { # the configured word, else by the owner's language
+  local w
+  w=$(cfg term.read_word)
+  if [ -z "$w" ]; then case "$(cfg lang.owner en)" in uk) w="Прочитав" ;; *) w="Read it" ;; esac; fi
+  printf '%s' "$w"
+}
+trim() { printf '%s' "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'; }
+log() { jq -cn --arg s "$SID" --arg e "$EV" --arg r "$1" --argjson t "$NOW" '{time: $t, session: $s, event: $e, result: $r}' >> "$D/log.jsonl" 2>/dev/null; }
+
+mark() { # the read answer counts only after this run's own final record, written after its last prompt
+  local fin=$HOME_ROOT/.local/finished/$SID at p=0
+  [ -f "$fin" ] || { log "read, no final record of this run: kept"; return 0; }
+  at=$(sed -n 's/^at=//p' "$fin" | head -1)
+  [ -f "$D/$SID.prompt" ] && p=$(head -1 "$D/$SID.prompt")
+  case "$at$p" in *[!0-9]*|'') log "read, unreadable times: kept"; return 0 ;; esac
+  [ "$at" -ge "$p" ] || { log "read, the final record is older than the last prompt: kept"; return 0; }
+  printf '%s\n' "$NOW" > "$D/$SID.read"
+  log marked
+}
+
+case "$EV" in
+  PostToolUse)
+    [ "$(printf '%s' "$IN" | jq -r '.tool_name // empty')" = AskUserQuestion ] || exit 0
+    # one answer, exactly the read word, and no note typed beside it
+    n=$(printf '%s' "$IN" | jq -r '(.tool_response.answers // .tool_input.answers // {}) | length' 2>/dev/null)
+    a=$(printf '%s' "$IN" | jq -r '(.tool_response.answers // .tool_input.answers // {}) | to_entries | .[0].value // ""' 2>/dev/null)
+    notes=$(printf '%s' "$IN" | jq -r '[(.tool_response.annotations // .tool_input.annotations // {})[] | .notes // empty] | join("")' 2>/dev/null)
+    if [ "$n" = 1 ] && [ "$(trim "$a")" = "$(read_word)" ] && [ -z "$notes" ]; then mark; fi
+    ;;
+  UserPromptSubmit)
+    p=$(printf '%s' "$IN" | jq -r '.prompt // ""' 2>/dev/null)
+    if [ "$(trim "$p")" = "$(read_word)" ]; then mark
+    else printf '%s\n' "$NOW" > "$D/$SID.prompt"; rm -f "$D/$SID.read"; fi
+    ;;
+  Stop)
+    [ -f "$D/$SID.read" ] || exit 0
+    ra=$(head -1 "$D/$SID.read"); case "$ra" in ''|*[!0-9]*) ra=$NOW ;; esac
+    rm -f "$D/$SID.read"   # one turn end per mark
+    bg=$(printf '%s' "$IN" | jq -r '((.background_tasks // []) | length) + ((.session_crons // []) | length)' 2>/dev/null)
+    [ "${bg:-0}" = 0 ] || { log "turn ended with $bg background task(s) or cron(s): kept"; exit 0; }
+    # the tab: the nearest claude or codex process above this hook, and its tty
+    pid=$$; n=0; apid=""
+    while [ $n -lt 64 ]; do
+      case "$pid" in ''|*[!0-9]*) break ;; esac
+      [ "$pid" -gt 1 ] || break
+      cmd=$(ps -o command= -p "$pid" 2>/dev/null) || break
+      case "$(printf '%s\n' "$cmd" | awk '{ n = split($1, p, "/"); print p[n]; exit }')" in claude|codex) apid=$pid; break ;; esac
+      pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' '); n=$((n + 1))
+    done
+    [ -n "$apid" ] || { log "no session process found above the hook: kept"; exit 0; }
+    tty=$(ps -o tty= -p "$apid" 2>/dev/null | tr -d ' ')
+    case "$tty" in ''|*[!A-Za-z0-9]*) log "the session has no tty: kept"; exit 0 ;; esac
+    log "closer started for $tty"
+    # detached (own session, no open descriptors), without the session's identity, so it is not the caller
+    env -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT \
+      perl -MPOSIX -e 'exit 0 if fork; POSIX::setsid(); exec @ARGV' \
+      "$HERE/term/term.sh" autoclose "$SID" --tty "$tty" --pid "$apid" --read-at "$ra" </dev/null >/dev/null 2>&1
+    ;;
+esac
+exit 0

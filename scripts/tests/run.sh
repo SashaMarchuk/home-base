@@ -91,6 +91,8 @@ if sel home-log; then
     && [ "$(gh api repos/test/hl/issues/1 --jq '[.labels[].name]|sort|join(",")')" = needs-test,status:claimed ] && [ -f "$H/.local/runs/1" ] \
     && ok || bad "resume must make the run's comment active again, set status:claimed and record the run"
   expect "finish" 0 "$HL" finish 1 --run-id r1 --text "Done."
+  grep -qx 'issue=1' "$H/.local/finished/r1" && grep -qx 'repo=test/hl' "$H/.local/finished/r1" && grep -Eq '^at=[0-9]+$' "$H/.local/finished/r1" \
+    && ok || bad "finish must record the run's final time in .local/finished/<run> (close-signal)"
   expect "finish again: same result" 0 "$HL" finish 1 --run-id r1
   expect "finish by another run refused" 5 "$HL" finish 1 --run-id r9
   c=$(gh api repos/test/hl/issues/1/comments --jq 'length'); s=$(gh api repos/test/hl/issues/1 --jq .state)
@@ -214,6 +216,36 @@ if sel home-log; then
   "$HL" new --title "Dies in codex" --body b --start --run-id codex-x >/dev/null 2>&1
   echo '{}' | env -u CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID=codex-x "$H/scripts/hooks/session-end"
   gh api repos/test/hl/issues/17/comments --jq '.[0].body' | grep -q 'codex resume codex-x' && ok || bad "session-end with only CODEX_THREAD_ID (no session id, no surface) must write a codex resume command"
+fi
+
+# ---------------------------------------------------------------- close-signal (the read answer closes a finished tab)
+if sel close-signal; then
+  H="$T/cs"; mkhome "$H"; CS="$H/scripts/hooks/close-signal"; D="$H/.local/close"
+  # term.sh is replaced by a recorder: the hook's detached closer only writes its arguments
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/closer.calls"\n' "$H" > "$H/scripts/term/term.sh"; chmod +x "$H/scripts/term/term.sh"
+  S1=11111111-2222-4333-8444-555555555555
+  ask() { jq -cn --arg s "$S1" --arg a "$1" --arg n "${2:-}" '{hook_event_name: "PostToolUse", session_id: $s, tool_name: "AskUserQuestion",
+    tool_input: {questions: [{question: "Q"}], answers: {Q: $a}}, tool_response: {answers: {Q: $a}, annotations: (if $n == "" then {} else {Q: {notes: $n}} end)}}' | "$CS"; }
+  prompt() { jq -cn --arg s "$S1" --arg p "$1" '{hook_event_name: "UserPromptSubmit", session_id: $s, prompt: $p}' | "$CS"; }
+  stop() { jq -cn --arg s "$S1" --argjson b "${1:-[]}" '{hook_event_name: "Stop", session_id: $s, background_tasks: $b, session_crons: []}' | "$CS"; }
+  fin_at() { mkdir -p "$H/.local/finished"; printf 'repo=test/home\nissue=5\nat=%s\n' "$1" > "$H/.local/finished/$S1"; }
+  printf 'lang.owner=uk\n' >> "$H/home.config"
+  HOME_ROOT=$H ask "Прочитав"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a read answer before the run's final record must not mark"
+  fin_at "$(date +%s)"
+  HOME_ROOT=$H ask "Прочитав, сам не переглядаю"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a longer label is not the read word"
+  HOME_ROOT=$H ask "Прочитав" "one more thing"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a read answer with a note must not mark"
+  HOME_ROOT=$H ask "Прочитав"; [ -f "$D/$S1.read" ] && ok || bad "close-signal: the read word after the final record must mark"
+  HOME_ROOT=$H prompt "and one more task"; [ ! -f "$D/$S1.read" ] && [ -f "$D/$S1.prompt" ] && ok || bad "close-signal: a new prompt must drop the mark"
+  fin_at 1; HOME_ROOT=$H prompt "Прочитав"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a final record older than the last prompt must not mark"
+  fin_at "$(date +%s)"; HOME_ROOT=$H prompt "  Прочитав "; [ -f "$D/$S1.read" ] && ok || bad "close-signal: the typed read word (Codex) must mark"
+  HOME_ROOT=$H stop '[{"id":"b1"}]'; [ ! -f "$D/$S1.read" ] && [ ! -f "$H/closer.calls" ] && ok || bad "close-signal: a turn with background work must use up the mark and start no closer"
+  HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop; sleep 1
+  [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: Stop must use up the mark"
+  grep -c . "$D/log.jsonl" >/dev/null && ok || bad "close-signal: decisions go to the log"
+  HOME_ROOT=$H stop; sleep 1; [ "$(grep -c . "$H/closer.calls" 2>/dev/null || echo 0)" -le 1 ] && ok || bad "close-signal: a second Stop without a new mark must start no closer"
+  printf 'term.close_on_read=off\n' >> "$H/home.config"; rm -f "$D/$S1.read"
+  HOME_ROOT=$H prompt "Прочитав"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: off must do nothing"
+  printf '{"hook_event_name":"Stop","session_id":"../../x"}' | HOME_ROOT=$H "$CS"; [ $? = 0 ] && ok || bad "close-signal: a bad session id must exit 0 and do nothing"
 fi
 
 # ---------------------------------------------------------------- sweep
