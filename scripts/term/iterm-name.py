@@ -90,6 +90,9 @@ async def main(conn):
                 rc = 4
                 return
             w, t, s = found
+    if len(t.sessions) != 1:   # split while we waited: a title would name every pane
+        print("TAB %s split %s" % (tty, tname))
+        return
     await t.async_set_title(tname)
     print("TAB %s named %s" % (tty, tname))
 

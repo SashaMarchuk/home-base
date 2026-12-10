@@ -671,6 +671,12 @@ check "names without a namer -> exit 3" [ "$(rc_of ts names)" = 3 ]
 rm -f "$TERM_FAKE_DIR/no-namer"
 check "names off -> says so" [ "$(config term.names=off; rc_of ts names; cat "$T/out")" = "0
 names are off (term.names=off)" ]
+# a dry run never asks the namer
+reset; live ttyr1 801 "$W1" "$S1" w1; ts adopt ttyr1 >/dev/null 2>&1; printf 'Asked\n' > "$TERM_FAKE_DIR/namer-answer"
+check "names --dry-run with no title -> exit 0" [ "$(rc_of ts names --dry-run)" = 0 ]
+check "names --dry-run: the namer is not asked, nothing kept" [ ! -f "$TERM_FAKE_DIR/namer" ] && [ ! -f "$HOME_ROOT/.local/window-titles.json" ]
+check "names --dry-run: says the namer would name it" out_has "NAME ttyr1 window '(the namer names g1)' tab '-'"
+rm -f "$TERM_FAKE_DIR/namer-answer"
 # regroup names the windows after it moved the tabs
 reset "term.group.g1.title=Group One"
 live ttyr1 801 "$W1" "$S1" w1; live ttyr2 802 "$W1" "$S2" w2

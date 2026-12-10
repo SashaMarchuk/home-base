@@ -305,6 +305,10 @@ place_title() { # place_title <place> -> the window name of a group or of a role
   t=$(jq -r --arg g "$p" '.[$g] // empty' "$TITLES" 2>/dev/null) && t=$(clean_title "$t") && { printf '%s\n' "$t"; return 0; }
   cmd=$(local_cfg term.name_window); case "$cmd" in "~/"*) cmd="$HOME/${cmd#"~/"}" ;; esac
   [ -n "$cmd" ] || cmd="$TERM_SH_DIR/name-window"
+  # a dry run never asks the namer (no model call, nothing kept): it shows that the namer would be asked
+  if [ "${NAMES_DRY:-0}" = 1 ] && [ "$cmd" != off ] && [ -n "$(local_cfg "term.group.$p.cwd")" ]; then
+    printf '(the namer names %s)\n' "$p"; return 0
+  fi
   if [ "$cmd" != off ] && [ -n "$(local_cfg "term.group.$p.cwd")" ]; then
     if [ ! -x "$cmd" ]; then note "term.name_window: '$cmd' is not an executable; window '$p' is named by its key"
     elif t=$(be_namer "$cmd" "$p" "$(local_cfg "term.group.$p.cwd")") && t=$(clean_title "$t"); then
@@ -353,7 +357,7 @@ name_tab() { # name_tab <session id> <tty> <tab id>: after a launch, name the ta
 names_pass() { # names_pass <survey --json rows> [dry]: name every live tab this home registered after its session, and its
   # window after its place when that window holds tabs of that one place only (a shared window keeps its name).
   # Prints the namer's lines ("WINDOW|TAB <tty> same|named|split <name>"), or "NAME" lines on a dry run; rc 3 = no namer.
-  local rows=$1 dry=${2:-0} tty tab sid p one wn tn rc=0 r
+  local rows=$1 dry=${2:-0} tty tab sid p one wn tn rc=0 r NAMES_DRY=${2:-0}
   names_on || return 0
   while IFS=$US read -r tty tab sid p one; do
     [ -n "$tty" ] || continue
