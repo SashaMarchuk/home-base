@@ -476,7 +476,7 @@ ts adopt ttyr1 ttyr2 ttyr3 ttyr4 >/dev/null 2>&1
 : > "$(tabdir ttyr3)/busy"; printf 'half a sentence' > "$(tabdir ttyr4)/box"
 check "regroup with a busy and a draft tab -> exit 1" [ "$(rc_of ts regroup)" = 1 ]
 check "regroup: the busy tab is skipped" out_has "SKIP ttyr3: busy"
-check "regroup: the draft tab is skipped" out_has "SKIP ttyr4: draft"
+check "regroup: the tab with text is skipped as text, never called a draft" out_has "SKIP ttyr4: text"
 check "regroup: neither moved" [ "$(cat "$(tabdir ttyr3)/window")" = w2 ] && [ "$(cat "$(tabdir ttyr4)/window")" = w3 ]
 check "regroup: no key reached them" nokeys ttyr3 ttyr4
 check "regroup: the draft is kept" [ "$(cat "$(tabdir ttyr4)/box")" = "half a sentence" ]
