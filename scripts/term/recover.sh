@@ -463,11 +463,11 @@ EOF
   while IFS=$US read -r tty sid k from to also tab anchor; do
     [ -n "$tty" ] || continue
     echo "MOVE $tty $sid group $k: window $from -> $to${also:+ (window $anchor also holds $also)}"
-    # read the box first: a tab with a running turn, background work or a draft is never moved (rule 10)
+    # read the box first: a tab with a running turn, background work or text in the box is never moved (rule 10)
     if ! scr=$(be_screen "$tty" "$tab"); then echo "SKIP $tty: the tab is gone"; skipped=$((skipped + 1)); continue; fi
     st=$(state_of "$scr")
     # only a screen read as an agent's (an empty box, or a dialog) moves; "shell" here means the reader did not
-    # recognise the screen (shell tabs are never planned), so it is skipped like a draft
+    # recognise the screen (shell tabs are never planned), so it is skipped like text in the box
     case "$st" in idle|dialog) ;; shell) echo "SKIP $tty: the screen is not recognised"; skipped=$((skipped + 1)); continue ;;
       *) echo "SKIP $tty: $st"; skipped=$((skipped + 1)); continue ;; esac
     if [ "$to" = new ]; then   # the first tab of a group opens the new window; the next ones of that group join it

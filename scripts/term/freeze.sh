@@ -79,7 +79,7 @@ secs_cfg() { local v; v=$(cfg "$1" "$2"); case "$v" in ''|*[!0-9]*) die 3 "$1 mu
 
 agree() { # agree <screen state> <session file status>: the two signals say the same
   case "$1:$2" in
-    idle:idle|draft:idle|bg:idle|busy:busy|dialog:waiting) return 0 ;;
+    idle:idle|text:idle|bg:idle|busy:busy|dialog:waiting) return 0 ;;
   esac
   return 1
 }
@@ -226,10 +226,11 @@ freeze_tab_hard() { # freeze_tab_hard <entry json>: run in a subshell; prints th
         settle
         has_dialog "$(screen_now)" && { echo "kept:dialog"; return 3; }
         continue ;;
-      draft|idle|bg)
+      text|idle|bg)
         box_text "$scr" >/dev/null || { echo "kept:no-box"; return 3; }
         # one probe, an empty box included: a suggestion or a placeholder hint counts as empty, as for send and close
-        box_probe freeze || { echo "kept:draft"; return 3; }   # drafts=skip: a draft, or a box not proven empty, keeps the tab
+        # drafts=skip: a draft, or a box not proven empty (unsure), keeps the tab; only a proven draft is called one
+        box_probe freeze || { if [ "$PROBE_BOX" = draft ]; then echo "kept:draft"; else echo "kept:unsure"; fi; return 3; }
         break ;;
     esac
   done
@@ -264,7 +265,7 @@ freeze_tab_soft() { # freeze_tab_soft <entry json> <checkpoint path> <nonce>: in
     scr=$(be_screen "$T_TTY" "$T_TAB") || { echo "kept:gone"; return 4; }
     st=$(state_of "$scr")
     fs=$(session_of_pid "$T_PID" | cut -d"$US" -f2)
-    if { [ "$st" = draft ] || [ "$st" = idle ]; } && [ "$fs" = idle ]; then
+    if { [ "$st" = text ] || [ "$st" = idle ]; } && [ "$fs" = idle ]; then
       b=$(box_text "$scr")
       if [ "$b" != "$probed" ]; then   # one probe per box content, an empty box included
         probed=$b
@@ -519,8 +520,9 @@ freeze_continue() { # freeze_continue <id>: act again on the entries not yet clo
   snap_update --arg c " $CALLER_TTYS " --arg me "${CLAUDE_CODE_SESSION_ID:-}" \
     '.entries |= map(if ((.tty as $t | $c | contains(" " + $t + " ")) or ($me != "" and .session_id == $me)) and .outcome != "exited"
                      then .outcome = "kept:caller" else . end)' || die 3 "cannot update the snapshot"
-  # retried: a running turn, signals that disagreed, a draft, a soft timeout; never a dialog already cancelled once or a lingering PID
+  # retried: a running turn, signals that disagreed, a draft or an unproven box, a soft timeout; never a dialog already cancelled once or a lingering PID
   snap_update '.entries |= map(if .outcome == "kept:busy" or .outcome == "kept:signals-disagree" or .outcome == "kept:draft"
+                               or .outcome == "kept:unsure"
                                or .outcome == "kept:soft-timeout" then .outcome = "captured" else . end)' ||
     die 3 "cannot update the snapshot"
   freeze_act

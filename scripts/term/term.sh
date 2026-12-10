@@ -8,9 +8,11 @@
 #                                    --tmux: in a new detached tmux session "<home folder>-<issue>", no window)
 #                                    -> prints "<session_id> <tty> <pid>"
 #   term.sh screen <target> [--lines N]
-#   term.sh state  <target>          -> gone | dialog | busy | bg | draft | idle | shell; exit 3 on draft
-#                                       (text in the box: a suggestion or a draft; state types nothing to tell them apart)
-#   term.sh probe  <target>          -> box=empty | suggestion | draft | unsure (rule 19); exit 0 on empty and suggestion, else 3
+#   term.sh state  <target>          -> gone | dialog | busy | bg | text | idle | shell; exit 3 on text
+#                                       (text in the box, unproven: a suggestion or a draft; state types nothing to
+#                                       tell them apart, so it never says "draft"; only probe does)
+#   term.sh probe  <target>          -> box=empty | suggestion | draft | unsure (rule 19); exit 0 on empty and suggestion, else 3;
+#                                       a tab it may not probe also prints box=unsure
 #   term.sh send   <target> <text> [--after "<check command>"] [--timeout S]
 #   term.sh send   <target> --relay "<the owner's own words>"
 #   term.sh send   <target> --cancel-dialog
@@ -38,7 +40,7 @@
 #                                       place tag, else its folder's group) into their group's window, and out of
 #                                       a window that also holds live sessions of another group or place ("-> new");
 #                                       prints MOVE, then MOVED or SKIP <tty>: <state> per tab; a tab that is busy,
-#                                       runs background work or holds a draft is never moved (exit 1 when one was
+#                                       runs background work or holds text is never moved (exit 1 when one was
 #                                       skipped). Moving needs the mover: term.iterm_python in .local/config names a
 #                                       Python with the iterm2 module and iTerm2's Python API is on (iterm-move.py);
 #                                       without it nothing moves (exit 3). A real run also tags this home's tabs.
@@ -1406,7 +1408,7 @@ state_of() { # state_of <screen>
   b=$(box_text "$1") || { echo shell; return; }
   n=$(bg_count "$1")
   if [ -n "$n" ] && [ "$n" -gt 0 ]; then echo bg; return; fi
-  if [ -n "$b" ]; then echo draft; else echo idle; fi
+  if [ -n "$b" ]; then echo text; else echo idle; fi   # never "draft": only the probe proves one
 }
 
 cmd_state() {
@@ -1418,7 +1420,10 @@ cmd_state() {
   echo "$st"
   # text in the box: a suggestion or an unsent draft; state types nothing, so it cannot tell which.
   # Exit 3 so that "state && close" never runs past it; "term.sh probe" tells the two apart
-  [ "$st" = draft ] && exit 3
+  if [ "$st" = text ]; then
+    note "text in the box on $T_TTY is unproven (a suggestion or a draft); run 'term.sh probe $T_TTY' before asking, refusing or erasing anything"
+    exit 3
+  fi
   return 0
 }
 
@@ -1426,8 +1431,8 @@ cmd_probe() { # probe <target>: type one marker into the box and read it back ->
   [ $# -eq 1 ] || die 2 "usage: probe <target>"
   need_helpers; resolve "$1"
   not_caller
-  [ "$T_REG" = 1 ] || die 3 "probe works only on tabs this home opened or adopted (none recorded on $T_TTY)"
-  [ "$T_ALIVE" = 1 ] || die 4 "session $T_SID is not running"
+  [ "$T_REG" = 1 ] || { echo box=unsure; die 3 "probe works only on tabs this home opened or adopted (none recorded on $T_TTY)"; }
+  [ "$T_ALIVE" = 1 ] || { echo box=unsure; die 4 "session $T_SID is not running"; }
   if box_probe probe; then echo "box=$PROBE_BOX"; return 0; fi
   echo "box=$PROBE_BOX"
   [ "$PROBE_BOX" = draft ] && printf 'draft: %s\n' "$(printf '%s' "$PROBE_TEXT" | tr '\n' ' ' | cut -c1-300)" >&2
