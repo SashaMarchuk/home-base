@@ -4,6 +4,17 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.10.0] - 2026-12-10
+
+### Added
+- `term.sh finished --probe`: a finished tab whose only doubt is text in its box gets the box probe, so a Claude Code suggestion reads `closable` (was `unsure:box`) and a real draft `keep:draft`; plain `finished` stays read only. The orchestrate skill runs `finished --probe` (HOME-525).
+
+### Changed
+- `term.sh state` prints `text` instead of `draft` for text in a session's input box: only `term.sh probe` (one `x` typed and read back) may call it a draft. Rule 10 and the orchestrate skill: no question to the owner and no erase over box text before the probe; `box=unsure` stays unproven text (HOME-522).
+
+### Fixed
+- `term.sh probe` prints `box=unsure` on every refusal, and `freeze` reports an unproven box as `kept:unsure`, not `kept:draft` (HOME-522).
+
 ## [1.9.0] - 2026-12-09
 
 ### Added
