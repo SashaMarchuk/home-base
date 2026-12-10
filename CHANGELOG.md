@@ -4,6 +4,11 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.12.1] - 2026-12-11
+
+### Fixed
+- A generic name recorded for a session ("Chat", the command's or a shell's name) no longer names its tab: an orchestrator gets its default name `Orchestrator · <home>` again, an adopted tab none. Seen live after 1.12.0: the home orchestrator's entry held "Chat" (HOME-539).
+
 ## [1.12.0] - 2026-12-11
 
 ### Added
