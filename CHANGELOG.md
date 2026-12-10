@@ -4,6 +4,11 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.10.1] - 2026-12-10
+
+### Fixed
+- Rule 10 in `CLAUDE.md` says the box-probe rule in one sentence; the detail stays in the orchestrate skill. 1.10.0 grew the base block by 550 bytes and pushed a full home's `CLAUDE.md` over the 16 KiB check (HOME-522).
+
 ## [1.10.0] - 2026-12-10
 
 ### Added
