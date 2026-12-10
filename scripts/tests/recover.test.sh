@@ -638,6 +638,13 @@ t1=$(field "$S1" .tty); t2=$(field "$S2" .tty)
 check "names reopen: each group's window is named" [ "$(wtitle "$(win "$t1")")" = "Group One" ] && [ "$(wtitle "$(win "$t2")")" = "Group Two" ]
 check "names reopen: the worker's tab gets its name" [ "$(ttitle "$t1")" = "home ${DOT} g1" ]
 check "names reopen: an adopted tab gets the name it had" [ "$(ttitle "$t2")" = "my own tab" ] && grep -qF -- "--resume $S2 --name 'my own tab'" "$TERM_FAKE_DIR/launches"
+# a recorded generic name names nothing: an orchestrator gets its default name, an adopted tab none
+reset term.role.orchestrator.window=Orchestrators
+live ttyr1 801 "$W1" "$S1" w1; live ttyr2 802 "$W1" "$S2" w2; ts adopt ttyr1 ttyr2 >/dev/null 2>&1
+jq --arg a "$S1" 'map(.name = "Chat" | if .session_id == $a then .role = "orchestrator" | .adopted = null else . end)' "$REG" > "$REG.x" && mv "$REG.x" "$REG"
+check "names generic: --dry-run -> exit 0" [ "$(rc_of ts names --dry-run)" = 0 ]
+check "names generic: the orchestrator gets its default name, not Chat" out_has "NAME ttyr1 window 'Orchestrators' tab 'Orchestrator ${DOT} g1'"
+check "names generic: the adopted tab gets no name" out_has "NAME ttyr2 window '(the namer names g1)' tab '-'"
 # adopt records the tab's own title as its name, never a generic one
 reset
 live ttyr1 801 "$W1" "$S1" w1; printf 'Fix the login page' > "$(tabdir ttyr1)/title"
