@@ -49,6 +49,11 @@
 #                                       skipped). Moving needs the mover: term.iterm_python in .local/config names a
 #                                       Python with the iterm2 module and iTerm2's Python API is on (iterm-move.py);
 #                                       without it nothing moves (exit 3). A real run also tags this home's tabs.
+#   term.sh names [--dry-run]        -> checks and fixes the names of this home's live tabs (the session's name) and of
+#                                       each window that holds tabs of one place only (its place's name); prints
+#                                       "WINDOW|TAB <tty> same|named|split <name>"; --dry-run: "NAME" lines only.
+#                                       Each launch (open, resume, reopen, thaw) and regroup does the same for its tabs:
+#                                       see "Window and tab names" in sessions.sh. Exit 3 without the namer.
 #   term.sh survey --json            -> one JSON object per live tab: tty, window, tab, pid, kind (claude,
 #                                       codex or shell), session_id and where it came from, profile, status,
 #                                       cwd, registered, issue, role, resume line (null = resume: manual), caller,
@@ -145,6 +150,8 @@
 #                                  answered by send --after (default: log in, sign in, session expired...)
 #   labels.needs_owner             label of an issue waiting on the owner (default needs-owner)
 #   term.close_with_draft=refuse   a draft in the box always refuses close, park and freeze (the only value)
+#   term.names=on                  off: no window or tab title is ever set
+#   term.group.<g>.title           the name of group <g>'s window; term.name_window, term.name_model: see sessions.sh
 #   term.helpers_re                extended regex (case-insensitive) of a session's helpers stopped after close
 #                                  and park (default playwright|mcp|modelcontextprotocol; empty: none)
 # Launch keys, read from .local/config only (never home.config):
@@ -395,6 +402,7 @@ tmux_titles() { # -> "tmux:<pane id> TAB <session name>": the name the owner att
 
 be_titles() { # -> "<tab id> TAB <title>" for every live session, the title as iTerm2 shows it; rc 1 when unreadable
   # (the separator is set outside the tell block: inside it, "tab" names iTerm2's tab class)
+  # A title set on the tab (iterm-name.py) is what the tab shows; else the session's own title.
   local run
   run=$(osascript -e 'application "iTerm2" is running' 2>/dev/null) || return 1
   [ "$run" = true ] || { tmux_titles; return 0; }
@@ -405,7 +413,12 @@ tell application "iTerm2"
   repeat with w in windows
     repeat with t in tabs of w
       repeat with s in sessions of t
-        set out to out & (id of s) & sep & (name of s) & linefeed
+        set n to ""
+        try
+          tell s to set n to (variable named "tab.titleOverride")
+        end try
+        if n is missing value or n is "" then set n to (name of s)
+        set out to out & (id of s) & sep & n & linefeed
       end repeat
     end repeat
   end repeat
@@ -457,13 +470,33 @@ end run
 OSA
 )" = TERM-SH-OK ]
 }
-be_move() { # be_move <anchor tty|new> <tty> [first]: move a tab by the iTerm2 Python API (term.iterm_python); rc 3 = no mover
+iterm_py() { # -> the Python with the iterm2 module that term.iterm_python names (.local/config); rc 1 when none
   local py
   py=$(local_cfg term.iterm_python); case "$py" in "~/"*) py="$HOME/${py#\~/}" ;; esac
-  [ -n "$py" ] && [ -x "$py" ] || return 3
+  [ -n "$py" ] && [ -x "$py" ] || return 1
+  printf '%s\n' "$py"
+}
+be_move() { # be_move <anchor tty|new> <tty> [first]: move a tab by the iTerm2 Python API (term.iterm_python); rc 3 = no mover
+  local py
+  py=$(iterm_py) || return 3
   case "$1$2" in tmux:*) return 3 ;; esac
   # bounded: a refused or hung API call never blocks the caller for long
   perl -e 'alarm shift; exec @ARGV' "${TERM_SH_MOVE_WAIT:-30}" "$py" -I "$TERM_SH_DIR/iterm-move.py" "$1" "$2" ${3:+--first}
+}
+be_name() { # be_name <tty> <window name|-> <tab name|->: set the titles by the iTerm2 Python API (iterm-name.py); rc 3 = no namer
+  local py
+  py=$(iterm_py) || return 3
+  perl -e 'alarm shift; exec @ARGV' "${TERM_SH_MOVE_WAIT:-30}" "$py" -I "$TERM_SH_DIR/iterm-name.py" "$1" "$2" "$3"
+}
+be_name_later() { # be_name_later <tty> <tab name> <seconds>: a detached one-shot check of the tab's title (iterm-name.py --wait);
+  # it waits for the agent to show its name and sets it only when it does not; output to .local/names.log. rc 3 = no namer
+  local py
+  py=$(iterm_py) || return 3
+  perl -MPOSIX -e 'exit 0 if fork; POSIX::setsid(); alarm shift; exec @ARGV' "$(( $3 + ${TERM_SH_MOVE_WAIT:-30} ))" \
+    "$py" -I "$TERM_SH_DIR/iterm-name.py" --wait "$3" "$1" - "$2" </dev/null >>"$LOCAL_DIR/names.log" 2>&1
+}
+be_namer() { # be_namer <command> <place> <its folders>: a short window name from the command term.name_window names
+  perl -e 'alarm shift; exec @ARGV' "${TERM_SH_NAMER_WAIT:-20}" "$1" "$2" "$3" < /dev/null 2>/dev/null
 }
 be_front_window() { # -> id of the frontmost window
   iterm_running || return 1
@@ -1289,6 +1322,7 @@ EOF
   }
   reg_set "$sid" '{pid: ($p | tonumber)}' --arg p "$pid" ||
     { echo "$sid $tty $pid"; die 3 "tab $tty (PID $pid) opened but the registry could not be updated"; }
+  name_tab "$sid" "$tty" "$tab"
   echo "$sid $tty $pid"
 }
 
@@ -2076,6 +2110,7 @@ case "$VERB" in
   adopt) cmd_adopt "$@" ;;
   reopen) cmd_reopen "$@" ;;
   regroup) cmd_regroup "$@" ;;
+  names) cmd_names "$@" ;;
   forget) cmd_forget "$@" ;;
-  *) die 2 "usage: term.sh open|screen|state|probe|send|park|resume|close|finished|survey|freeze|thaw|reconcile|adopt|reopen|forget|regroup ... (see the header of this script, freeze.sh, thaw.sh and recover.sh)" ;;
+  *) die 2 "usage: term.sh open|screen|state|probe|send|park|resume|close|finished|survey|freeze|thaw|reconcile|adopt|reopen|forget|regroup|names ... (see the header of this script, freeze.sh, thaw.sh and recover.sh)" ;;
 esac

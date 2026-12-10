@@ -52,7 +52,19 @@
 # the prompt box, the /resume picker and the terminal title, so the tab title follows). The name is the
 # registry entry's "name" (open --name), else "Orchestrator · <home>" for an orchestrator (<home>: the repo name
 # in its folder's home.config, else the folder's name), else "<this home> #<issue>" for a worker with an issue,
-# else "<this home> · <folder>". An adopted tab or a session of another role (the owner's own) is not named.
+# else "<this home> · <folder>". An adopted tab is named by the title it had when it was adopted (not a generic one
+# such as "Chat"); a session of another role (the owner's own) is not named.
+#
+# Window and tab names (off with term.names=off; never for a tmux pane; through iterm-name.py and term.iterm_python,
+# typing nothing): after each launch the window the tab was placed in by its place gets the place's name, and a
+# detached one-shot checks that the tab shows the session's name (it waits up to TERM_SH_NAME_WAIT seconds, default
+# 60, for the agent to show it, and sets the tab's title only when it does not: a set title hides the agent's status
+# mark). A tab opened in the current window (no groups) leaves the window's name alone. term.sh names (and regroup
+# after its moves) does both for every live tab this home registered, a window only when it holds one place's tabs.
+#   term.group.<g>.title=<name>      the name of group <g>'s window; a role's window is named by its own value
+#   term.name_window=<command>       for a group with folders and no title: "<command> <group> <folders>" prints a
+#                                    name, asked once and kept in .local/window-titles.json; empty: name-window (the
+#                                    cheapest model of launch.command, term.name_model); off: the key, capitalised
 
 US=$'\x1f'   # field separator that keeps empty fields
 
@@ -269,6 +281,107 @@ role_window() { # role_window <role> -> the window name term.role.<role>.window 
   printf '%s\n' "$w"
 }
 
+# ------------------------------------------------------------------ window and tab names
+
+TITLES="$LOCAL_DIR/window-titles.json"
+
+names_on() { [ "$(local_cfg term.names on)" != off ]; }   # term.names=off: no window or tab is named
+
+clean_title() { # clean_title <text> -> its first line, control characters removed, trimmed, at most 40 characters; rc 1 when empty
+  local t
+  t=$(printf '%s\n' "$1" | perl -CSD -ne 'chomp; s/[\x00-\x1f\x7f]//g; s/^\s+|\s+$//g; print substr($_, 0, 40); exit')
+  [ -n "$t" ] || return 1
+  printf '%s\n' "$t"
+}
+
+place_title() { # place_title <place> -> the window name of a group or of a role's window
+  # A role's window (term.role.<role>.window) is named by that value. A group: term.group.<g>.title, else the name the
+  # namer gave it once (.local/window-titles.json), else a new one from the namer (term.name_window, default
+  # scripts/term/name-window; off: none; only for a group with folders), else its key with a capital first letter.
+  local p=$1 t cmd
+  [ -n "$p" ] || return 1
+  if ! group_known "$p"; then clean_title "$p"; return; fi
+  t=$(local_cfg "term.group.$p.title") && t=$(clean_title "$t") && { printf '%s\n' "$t"; return 0; }
+  t=$(jq -r --arg g "$p" '.[$g] // empty' "$TITLES" 2>/dev/null) && t=$(clean_title "$t") && { printf '%s\n' "$t"; return 0; }
+  cmd=$(local_cfg term.name_window); case "$cmd" in "~/"*) cmd="$HOME/${cmd#"~/"}" ;; esac
+  [ -n "$cmd" ] || cmd="$TERM_SH_DIR/name-window"
+  # a dry run never asks the namer (no model call, nothing kept): it shows that the namer would be asked
+  if [ "${NAMES_DRY:-0}" = 1 ] && [ "$cmd" != off ] && [ -n "$(local_cfg "term.group.$p.cwd")" ]; then
+    printf '(the namer names %s)\n' "$p"; return 0
+  fi
+  if [ "$cmd" != off ] && [ -n "$(local_cfg "term.group.$p.cwd")" ]; then
+    if [ ! -x "$cmd" ]; then note "term.name_window: '$cmd' is not an executable; window '$p' is named by its key"
+    elif t=$(be_namer "$cmd" "$p" "$(local_cfg "term.group.$p.cwd")") && t=$(clean_title "$t"); then
+      cache_title "$p" "$t" || note "the name of window '$p' was not saved"
+      printf '%s\n' "$t"; return 0
+    fi
+  fi
+  printf '%s\n' "$p" | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }'
+}
+
+cache_title() { # cache_title <group> <name>: remember the name the namer gave a group (.local/window-titles.json)
+  local tmp cur=$TITLES
+  [ -f "$cur" ] || cur=/dev/null
+  tmp=$(mktemp "$LOCAL_DIR/window-titles.json.XXXXXX") || return 1
+  if { [ "$cur" = /dev/null ] && echo '{}' || cat "$cur"; } | jq --arg g "$1" --arg t "$2" '. + {($g): $t}' > "$tmp" 2>/dev/null; then
+    mv "$tmp" "$TITLES"
+  else
+    rm -f "$tmp"; return 1
+  fi
+}
+
+name_tab() { # name_tab <session id> <tty> <tab id>: after a launch, name the tab's window after its place and the tab after
+  # its session; a failure is a note only. The window is named at once. The tab's title is checked by a detached one-shot
+  # (be_name_later) that waits up to TERM_SH_NAME_WAIT seconds (default 60) for the agent to show its name, and sets it
+  # only when it does not (a set title hides the agent's status mark). TERM_SH_NAME_WAIT=0: both at once, in this call.
+  local sid=$1 tty=$2 tab=$3 p wn="-" tn rc=0 wait=${TERM_SH_NAME_WAIT:-60}
+  names_on || return 0
+  tmux_pane "$tab" >/dev/null && return 0   # a tmux pane has no window or tab title of its own
+  p=$(entry_place "$sid"); [ -n "$p" ] && wn=$(place_title "$p")
+  tn=$(session_name "$sid"); [ -n "$tn" ] || tn="-"
+  [ "$wn$tn" = "--" ] && return 0
+  if [ "$wait" = 0 ]; then
+    be_name "$tty" "$wn" "$tn" >/dev/null; rc=$?
+  else
+    [ "$wn" = "-" ] || { be_name "$tty" "$wn" - >/dev/null; rc=$?; }
+    [ "$rc" != 0 ] || [ "$tn" = "-" ] || { be_name_later "$tty" "$tn" "$wait"; rc=$?; }
+  fi
+  case "$rc" in
+    0) ;;
+    3) note "tab $tty and its window not named: no namer (term.iterm_python in .local/config, iTerm2 with its Python API on)" ;;
+    *) note "tab $tty or its window not named (exit $rc)" ;;
+  esac
+  return 0
+}
+
+names_pass() { # names_pass <survey --json rows> [dry]: name every live tab this home registered after its session, and its
+  # window after its place when that window holds tabs of that one place only (a shared window keeps its name).
+  # Prints the namer's lines ("WINDOW|TAB <tty> same|named|split <name>"), or "NAME" lines on a dry run; rc 3 = no namer.
+  local rows=$1 dry=${2:-0} tty tab sid p one wn tn rc=0 r NAMES_DRY=${2:-0}
+  names_on || return 0
+  while IFS=$US read -r tty tab sid p one; do
+    [ -n "$tty" ] || continue
+    wn="-"; [ -n "$p" ] && [ "$one" = 1 ] && wn=$(place_title "$p")
+    tn=$(session_name "$sid"); [ -n "$tn" ] || tn="-"
+    [ "$wn$tn" = "--" ] && continue
+    if [ "$dry" = 1 ]; then echo "NAME $tty window '$wn' tab '$tn'"; continue; fi
+    be_name "$tty" "$wn" "$tn"; r=$?
+    if [ "$r" = 3 ]; then
+      note "no namer (term.iterm_python in .local/config, iTerm2 with its Python API on); no window or tab was named"; return 3
+    fi
+    [ "$r" = 0 ] || { echo "SKIP $tty: not named (exit $r)"; rc=1; }
+  done <<EOF
+$(printf '%s\n' "$rows" | jq -sr '
+    map(select((.window // "") | tostring | startswith("tmux:") | not) | . + {k: (.place // .group // .folder_group)})
+    | . as $all
+    | ($all | map(select(.kind != "shell" and .k != null)) | group_by(.window)
+        | map({key: (.[0].window | tostring), value: ([.[].k] | unique | length)}) | from_entries) as $n
+    | $all[] | select(.registered and (.registry_stale | not) and .kind != "shell")
+    | [.tty, .tab, (.session_id // ""), (.k // ""), (if $n[.window | tostring] == 1 then "1" else "0" end)] | join("\u001f")')
+EOF
+  return $rc
+}
+
 # ------------------------------------------------------------------ session names
 
 MIDDOT=$'\xc2\xb7'
@@ -288,8 +401,10 @@ session_name() { # session_name <session id> -> the name its launch passes with 
   IFS=$US read -r role cwd issue name adopted <<EOF
 $(printf '%s' "$e" | jq -r '[(.role // ""), (.cwd // ""), (.issue // "" | tostring), (.name // ""), (if .adopted == true then "1" else "0" end)] | join("\u001f")')
 EOF
-  [ "$adopted" = 1 ] && return 0
+  # an adopted tab is named only by the name recorded when it was adopted (its own title then)
+  if [ "$adopted" = 1 ]; then [ -n "$name" ] || return 0; role=named; fi
   case "$role" in
+    named) ;;
     orchestrator) [ -n "$name" ] || name="Orchestrator $MIDDOT $(home_name "${cwd:-.}")" ;;
     worker)
       h=${HOME_REPO##*/}; [ -n "$h" ] || h=$(basename "$HOME_ROOT")

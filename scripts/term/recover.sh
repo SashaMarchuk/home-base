@@ -150,7 +150,10 @@ adopt_row() { # adopt_row <survey row> <issue> <repo> <group> <named 0|1>: recor
      match: (if (.session_id as $s | .command | contains($s)) then .session_id else .command end), adopted: true,
      group: (if $g == "" then .group else $g end), group_from: (if $gf == "" then .group_from else $gf end), window,
      profile: (if .profile == "" then null else .profile end), model: (if $model == "" then null else $model end)}
-    + (if .kind == "codex" then {kind: "codex"} else {} end)') || { echo "SKIP $tty: the entry could not be built"; return 3; }
+    + (if .kind == "codex" then {kind: "codex"} else {} end)
+    # its own title becomes its name (passed with --name when reopen brings it back), unless it is a generic one
+    # (a Claude Code tab only: a Codex title changes with its work)
+    + ((.title // "") as $t | if .kind != "claude" or ($t | test("^(chat|claude|codex|-?(zsh|bash|sh|ksh|fish))?$"; "i")) then {} else {name: $t} end)') || { echo "SKIP $tty: the entry could not be built"; return 3; }
   if [ -n "$old" ]; then   # a lost or closed entry of this session: it follows the session into this tab
     reg_update --argjson e "$entry" '(to_entries | map(select(.value.session_id == $e.session_id)) | last | .key) as $i
         | .[$i] |= ((. + $e + {issue: ($e.issue // .issue), repo: ($e.repo // .repo), role: (.role // "owner")})
@@ -449,6 +452,7 @@ cmd_regroup() {
   [ "$dry" = 1 ] || tag_own "$rows"
   if [ -z "$plan" ]; then
     if [ "$all" = 1 ]; then echo "every live tab is in its group's window"; else echo "every registered tab is in its group's window"; fi
+    [ "$dry" = 1 ] || names_pass "$rows" >/dev/null || note "some tabs or windows were not named (term.sh names shows which)"
     return 0
   fi
   if [ "$dry" = 1 ]; then
@@ -494,7 +498,20 @@ EOF
 $plan
 EOF
   echo "$moved moved, $skipped skipped"
+  names_pass "$(survey_json)" >/dev/null || note "some tabs or windows were not named (term.sh names shows which)"
   [ "$skipped" = 0 ]
+}
+
+# ------------------------------------------------------------------ names
+
+cmd_names() { # names [--dry-run]: check and fix the names of this home's live tabs and of their windows (nothing is typed)
+  local dry=0
+  while [ $# -gt 0 ]; do
+    case "$1" in --dry-run) dry=1; shift ;; *) die 2 "usage: names [--dry-run]" ;; esac
+  done
+  need_helpers
+  names_on || { echo "names are off (term.names=off)"; return 0; }
+  names_pass "$(survey_json)" "$dry"
 }
 
 tag_own() { # tag_own <survey rows>: tag each registered live tab of this home with its place, so every home reads it
