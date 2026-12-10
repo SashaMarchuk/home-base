@@ -45,9 +45,9 @@ ts() { /bin/bash "$TERM_SH" "$@"; }
 rc_of() { "$@" >"$T/out" 2>"$T/err"; echo $?; }
 
 config() { # config <lines...>: write .local/config
-  printf '%s\n' terminal_helpers=on term.max_workers=4 "term.sessions_dirs=$TERM_FAKE_DIR/profiles/*/sessions" "$@" > "$HOME_ROOT/.local/config"
+  printf '%s\n' terminal_helpers=on term.max_workers=4 "term.sessions_dirs=$TERM_FAKE_DIR/profiles/*/sessions" term.close_on_read=off "$@" > "$HOME_ROOT/.local/config"
 }
-reset() { rm -rf "$TERM_FAKE_DIR" "$REG" "$HOME_ROOT/.local/box-log.jsonl" "$HOME_ROOT/.local/drafts" "$T/home-log.calls" "$T/home-log.fail" "$GH_STUB_DIR"; mkdir -p "$TERM_FAKE_DIR" "$GH_STUB_DIR"; config "$@"; }
+reset() { rm -rf "$TERM_FAKE_DIR" "$REG" "$HOME_ROOT/.local/box-log.jsonl" "$HOME_ROOT/.local/drafts" "$HOME_ROOT/.local/finished" "$HOME_ROOT/.local/close" "$T/home-log.calls" "$T/home-log.fail" "$GH_STUB_DIR"; mkdir -p "$TERM_FAKE_DIR" "$GH_STUB_DIR"; config "$@"; }
 issue() { # issue <n> <last marker state|-> [label...] [--repo O/R]: write one issue into the gh stub
   # The comment is of the run ISSUE_RUN, else of the session new_tab opened last (a worker's run id is its session id).
   local n=$1 st=$2 repo=test/home labels="[]" body; shift 2
@@ -440,7 +440,7 @@ check "r15 nothing typed into it" [ -z "$(keys)" ]
 check "r15 the same tab closes with --adopt" ts close "$TTY" --adopt
 session_file() { # session_file <pid> <session id>: the session file Claude Code keeps for a live session
   mkdir -p "$TERM_FAKE_DIR/profiles/p/sessions"
-  jq -n --argjson p "$1" --arg s "$2" '{pid: $p, sessionId: $s, cwd: "/x", status: "idle"}' > "$TERM_FAKE_DIR/profiles/p/sessions/$1.json"
+  jq -n --argjson p "$1" --arg s "$2" --argjson t "$(($(date +%s) * 1000 - 120000))" '{pid: $p, sessionId: $s, cwd: "/x", status: "idle", statusUpdatedAt: $t}' > "$TERM_FAKE_DIR/profiles/p/sessions/$1.json"
 }
 reset; new_tab --issue 12; issue 12 final; session_file "$PID" "$SID"
 check "finished: the session file names the recorded id -> closable" untouched_by_finished closable
@@ -483,6 +483,51 @@ reset; new_tab --issue 12; issue 12 -; put ghost "a suggestion"
 check "finished --probe: no final record -> keep:no-final, nothing typed" [ "$(ts finished --probe | awk '{ print $4 }') $(keys)" = "keep:no-final " ]
 reset; new_tab --issue 12; issue 12 final; put ghost "a suggestion"
 check "finished --probe --json: closable" [ "$(ts finished --json --probe | jq -r .verdict)" = closable ]
+# autoclose (home#196): the one-shot closer the close-signal hook starts after the owner's read answer
+fin() { mkdir -p "$HOME_ROOT/.local/finished"; printf 'repo=test/home\nissue=%s\nat=1\n' "$2" > "$HOME_ROOT/.local/finished/$1"; }
+ac() { ts autoclose "$SID" --tty "$TTY" --pid "$PID" --read-at 1 "$@"; }
+ac_is() { ac 2>/dev/null | grep -q "^$1"; }
+acset() { reset term.close_on_read=on term.close_on_read.grace=0 "$@"; new_tab --issue 12; issue 12 final; session_file "$PID" "$SID"; fin "$SID" 12; }
+acset
+check "autoclose: launch line carries the close-signal hooks" grep -q -- "--settings '{\"hooks\":{\"PostToolUse\":\[{\"matcher\":\"AskUserQuestion\"" "$TERM_FAKE_DIR/launches"
+check "autoclose: a finished worker tab after the read answer -> closed" ac_is "closed: CLOSED "
+check "autoclose: its process is gone" not alive "$PID"
+check "autoclose: one log line with the seconds since the answer" [ "$(jq -r 'select(.event == "autoclose") | (.result | startswith("closed")) and .seconds > 0' "$HOME_ROOT/.local/close/log.jsonl")" = true ]
+check "autoclose: the lock is gone" [ ! -d "$HOME_ROOT/.local/close/$SID.lock" ]
+acset; put ghost "a suggestion"
+check "autoclose: a suggestion in the box -> the probe proves it, closed" ac_is closed
+acset; put box "unsent note"
+check "autoclose: a real draft -> kept" ac_is kept
+check "autoclose: the draft is intact" [ "$(cat "$(tabdir "$TTY")/box")" = "unsent note" ]
+check "autoclose: the session still runs" alive "$PID"
+acset; dialog 1
+check "autoclose: an open question -> kept, not answered" ac_is kept
+check "autoclose: the dialog is not answered" [ ! -f "$(tabdir "$TTY")/answered" ]
+acset; issue 12 -
+check "autoclose: no final record on the issue -> kept" ac_is kept
+check "autoclose: nothing typed" [ -z "$(keys)" ]
+acset; session_file "$PID" abcdefab-cdef-4abc-8def-abcdefabcd09
+check "autoclose: the process holds another session -> kept" ac_is "kept: the process"
+check "autoclose: the process holds another session -> nothing typed" [ -z "$(keys)" ]
+acset; rm -f "$HOME_ROOT/.local/finished/$SID"
+check "autoclose: no local final record of the run -> exit 3" [ "$(rc_of ac)" = 3 ]
+acset
+check "autoclose: inside a session -> exit 3" [ "$(CLAUDE_CODE_SESSION_ID=$SID rc_of ac)" = 3 ]
+check "autoclose: inside a session -> nothing typed" [ -z "$(keys)" ]
+acset; mkdir -p "$HOME_ROOT/.local/close/$SID.lock"
+check "autoclose: another closer holds the lock -> exit 3" [ "$(rc_of ac)" = 3 ]
+acset term.close_on_read.owner_tabs=off; jq 'map(.adopted = true)' "$REG" > "$T/r.json" && mv "$T/r.json" "$REG"
+check "autoclose: the owner's own tab with owner_tabs=off -> kept" ac_is "kept: the owner"
+acset; jq 'map(.adopted = true)' "$REG" > "$T/r.json" && mv "$T/r.json" "$REG"
+check "autoclose: the owner's own tab, the read answer typed there -> closed with --adopt" ac_is closed
+acset; mkdir -p "$HOME_ROOT/.local/close"; echo 5 > "$HOME_ROOT/.local/close/$SID.prompt"
+check "autoclose: a prompt after the read answer -> kept" sh -c '"$0" autoclose "$1" --tty "$2" --pid "$3" --read-at 4 | grep -q "^kept: a new prompt"' "$TERM_SH" "$SID" "$TTY" "$PID"
+check "autoclose: a prompt after the read answer -> nothing typed" [ -z "$(keys)" ]
+check "autoclose: a prompt before the read answer does not stop it" sh -c '"$0" autoclose "$1" --tty "$2" --pid "$3" --read-at 6 | grep -q "^closed"' "$TERM_SH" "$SID" "$TTY" "$PID"
+acset term.close_on_read=off
+check "autoclose: switched off -> exit 3" [ "$(rc_of ac)" = 3 ]
+acset; session_file "$PID" "$SID"
+check "finished --json: minutes since the session's status changed" [ "$(ts finished --json | jq -r '.minutes')" = 2 ]
 reset; new_tab --issue 12; issue 12 final
 printf 'Heads up: something changed\n  0: Dismiss\n' > "$(tabdir "$TTY")/headsup"
 check "finished: a notice over an empty box -> closable" untouched_by_finished closable

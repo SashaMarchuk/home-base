@@ -32,11 +32,11 @@ ts() { /bin/bash "$TERM_SH" "$@"; }
 rc_of() { "$@" >"$T/out" 2>"$T/err"; echo $?; }
 
 config() { # config <lines...>: write .local/config
-  printf '%s\n' terminal_helpers=on term.max_workers=4 "term.sessions_dirs=$TERM_FAKE_DIR/profiles/*/sessions" "$@" > "$HOME_ROOT/.local/config"
+  printf '%s\n' terminal_helpers=on term.max_workers=4 "term.sessions_dirs=$TERM_FAKE_DIR/profiles/*/sessions" term.close_on_read=off "$@" > "$HOME_ROOT/.local/config"
 }
 reset() {
   rm -rf "$TERM_FAKE_DIR" "$REG" "$GH_STUB_DIR" "$HOME_ROOT/.local/windows.json" "$HOME_ROOT/.local/freeze" \
-    "$HOME_ROOT/.local/freeze.lock" "$HOME_ROOT/.local/runs"
+    "$HOME_ROOT/.local/freeze.lock" "$HOME_ROOT/.local/runs" "$HOME_ROOT/.local/close" "$HOME_ROOT/.local/finished"
   mkdir -p "$TERM_FAKE_DIR" "$GH_STUB_DIR"; config "$@"
 }
 tabdir() { echo "$TERM_FAKE_DIR/tabs/$1"; }
@@ -145,6 +145,10 @@ check "identity: park --adopt with the id from the session file" ts park ttya1 -
 check "identity: parked resume line holds the profile" \
   [ "$(jq -r '.[0].resume' "$REG")" = "cd '$W1' && 'claude' -p 'work' --model 'opus' --resume $S1" ]
 check "identity: the parked session exited" not alive 501
+reset launch.profile_flag=-p
+hand_tab ttya1 501 "claude --resume $S2 --fork-session" "$W1"; sess_file work 501 "$S1" idle "$W1"; claim 21 "$S1"
+check "identity: a forked session (--fork-session) is parked under its new id from the session file" ts park ttya1 --adopt --issue 21
+check "identity: the fork's entry names the new id, not the one it was forked from" [ "$(jq -r '.[0].session_id' "$REG")" = "$S1" ]
 reset
 hand_tab ttya1 501 "claude --model opus" "$W1"; sess_file work 501 "$S1" idle "$W1"; claim 21 "$S1"
 check "identity: park --adopt refused when the profile cannot be passed" [ "$(rc_of ts park ttya1 --adopt --issue 21)" = 3 ]
@@ -1098,6 +1102,32 @@ creset; codex_tab ttyx1 901; claim 31 "$C1"; printf 'half a thought' > "$(tabdir
 check "codex: park refuses an unsent draft" [ "$(rc_of ts park ttyx1 --adopt --issue 31)" = 3 ]
 check "codex: the draft is kept and the session runs" [ "$(cat "$(tabdir ttyx1)/box")" = "half a thought" ]
 check "codex: the draft is kept and the session runs (second half)" alive 901
+# autoclose of a Codex tab (home#196): Codex runs its hooks with no tab, so the closer finds the one Codex tab in that
+# folder whose screen shows the turn's last reply, writes its thread record and closes it with every check
+acx() { /bin/bash "$TERM_SH" autoclose "$C1" --codex-cwd "$W1" --codex-last "Eval 31 done." --read-at 1; }
+cfin() { mkdir -p "$HOME_ROOT/.local/finished"; printf 'repo=test/home\nissue=31\nat=1\n' > "$HOME_ROOT/.local/finished/$C1"; }
+cxset() { creset term.close_on_read=on term.close_on_read.grace=0; hand_tab ttyx1 901 "/opt/bin/codex" "$W1" w1 codex
+  rollout "$C1"; threads "$C1|900|0|cli|$W1"; mkdir -p "$GH_STUB_DIR/test__home/issues"; issue_final 31 "$C1"; cfin
+  mkdir -p "$TERM_FAKE_DIR/codex-titles"; printf 'Run the eval' > "$TERM_FAKE_DIR/codex-titles/$C1"
+  printf '• Eval 31 done.\n  gpt · w1 · Run the eval\n' > "$(tabdir ttyx1)/body"; }
+cxset
+check "autoclose codex: the one tab showing the reply -> closed" sh -c '"$0" autoclose "$1" --codex-cwd "$2" --codex-last "Eval 31 done." --read-at 1 | grep -q "^closed"' "$TERM_SH" "$C1" "$W1"
+check "autoclose codex: it typed the exit command" [ "$(sent ttyx1 | head -1)" = /quit ]
+cxset; hand_tab ttyx3 904 "/opt/bin/codex" "$W1" w1 codex; cp "$(tabdir ttyx1)/body" "$(tabdir ttyx3)/body"
+check "autoclose codex: two tabs show the reply -> kept" [ "$(acx | cut -c1-5)" = kept: ]
+check "autoclose codex: nothing typed in either" [ -z "$(keys ttyx1)$(keys ttyx3)" ]
+cxset; rm -f "$(tabdir ttyx1)/body"
+check "autoclose codex: no tab shows the reply -> kept, nothing typed" [ "$(acx | cut -c1-5)$(keys ttyx1)" = kept: ]
+cxset; printf 'half a thought' > "$(tabdir ttyx1)/box"
+check "autoclose codex: a draft -> kept" [ "$(acx | cut -c1-5)" = kept: ]
+check "autoclose codex: the draft is intact" [ "$(cat "$(tabdir ttyx1)/box")" = "half a thought" ]
+cxset; printf '• Eval 31 done.\n  gpt · w1 · Another thread\n' > "$(tabdir ttyx1)/body"
+check "autoclose codex: the reply shows but not the thread's title -> kept, nothing typed" [ "$(acx | cut -c1-5)$(keys ttyx1)" = kept: ]
+cxset; codex_rec ttyx1 "$C2" 901 "$W1"
+check "autoclose codex: a tab recorded for another thread -> kept, nothing typed" [ "$(acx | cut -c1-5)$(keys ttyx1)" = kept: ]
+check "autoclose codex: its record still names that thread" [ "$(jq -r .id "$HOME_ROOT/.local/codex-threads/ttyx1")" = "$C2" ]
+cxset; rm -f "$TERM_FAKE_DIR/codex-titles/$C1"
+check "autoclose codex: the thread's title cannot be read -> kept" [ "$(acx | cut -c1-5)$(keys ttyx1)" = kept: ]
 creset; codex_tab ttyx1 901; claim 31 "$C1"; : > "$(tabdir ttyx1)/busy"
 check "codex: park refuses a running turn, no key" [ "$(rc_of ts park ttyx1 --adopt --issue 31)" = 3 ]
 check "codex: park refuses a running turn, no key (second half)" [ -z "$(keys ttyx1)" ]

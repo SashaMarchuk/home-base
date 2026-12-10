@@ -343,6 +343,10 @@ finish)
     [ "$(issue_state)" = closed ] || gh_api -X PATCH "repos/$REPO/issues/$N" -f state=closed -f state_reason=completed >/dev/null
   fi
   drop_run
+  # the time of this run's final record, for the read answer that closes its tab (scripts/hooks/close-signal)
+  if [ -z "$RELEASE" ] && mkdir -p "$HOME_ROOT/.local/finished" 2>/dev/null; then
+    printf 'repo=%s\nissue=%s\nat=%s\n' "$REPO" "$N" "$(date +%s)" > "$HOME_ROOT/.local/finished/$RUN" 2>/dev/null || true
+  fi
   echo "home-log: finished $REPO#$N ($NEWST)"
   ;;
 
