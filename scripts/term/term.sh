@@ -19,9 +19,11 @@
 #   term.sh park   <target> [--issue N] [--adopt] [--timeout S]
 #   term.sh resume <session_id> [--message TEXT | --silent]
 #   term.sh close  <target> [--issue N] [--adopt] [--repo OWNER/REPO] [--timeout S]
-#   term.sh finished [--json]        -> "<tty> <session_id> <issue|-> <verdict>" per open tab of the registry;
+#   term.sh finished [--json] [--probe] -> "<tty> <session_id> <issue|-> <verdict>" per open tab of the registry;
 #                                       verdict: closable | keep:<reason> | unsure:<what could not be read>,
-#                                       from the checks of close; read only (no key, no write, nothing closed)
+#                                       from the checks of close; read only (no key, no write, nothing closed);
+#                                       --probe: a tab whose only doubt is text in its box (unsure:box) gets the box
+#                                       probe (one x, rule 19): empty or suggestion -> closable, a draft -> keep:draft
 #   term.sh survey [--cwd DIR]       -> "<tty> <pid|-> <claude|codex|shell> <session_id|-> <cwd>" per live tab; the id
 #                                       is the registry's only while its entry names that tab and that process, else -;
 #                                       codex only for a Codex tab whose registry entry names its one codex process
@@ -1770,15 +1772,22 @@ EOF
 }
 
 cmd_finished() { # which tabs of this home's registry close would accept; sends no key, writes nothing, closes nothing
-  local json=0 tabs e
-  if [ "${1:-}" = --json ]; then json=1; shift; fi
-  [ $# -eq 0 ] || die 2 "usage: finished [--json]"
+  # --probe: a tab that passed every other check and shows text in its box (unsure:box) gets the box probe,
+  # as close would run it: empty or suggestion -> closable, a draft -> keep:draft, else unsure:box stays
+  local json=0 probe=0 tabs e
+  while [ $# -gt 0 ]; do
+    case "$1" in --json) json=1; shift ;; --probe) probe=1; shift ;; *) die 2 "usage: finished [--json] [--probe]" ;; esac
+  done
   need_helpers
   find_caller
   tabs=$(be_tabs)
   while IFS= read -r e; do
     [ -n "$e" ] || continue
     finished_verdict "$e" "$tabs"
+    if [ "$probe" = 1 ] && [ "$F_VERDICT" = unsure:box ]; then
+      load_entry "$e"; T_TAB=$(printf '%s\n' "$tabs" | awk -v t="$T_TTY" '$2 == t && !f { print $1; f = 1 }')
+      if box_probe finished; then F_VERDICT=closable; elif [ "$PROBE_BOX" = draft ]; then F_VERDICT=keep:draft; fi
+    fi
     if [ "$json" = 1 ]; then
       printf '%s' "$e" | jq -c --arg v "$F_VERDICT" --arg r "$F_REPO" \
         '{tty, session_id, issue, repo: (if $r == "" then null else $r end), role: (.role // "worker"), verdict: $v}'
