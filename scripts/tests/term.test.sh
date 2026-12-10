@@ -520,6 +520,10 @@ acset term.close_on_read.owner_tabs=off; jq 'map(.adopted = true)' "$REG" > "$T/
 check "autoclose: the owner's own tab with owner_tabs=off -> kept" ac_is "kept: the owner"
 acset; jq 'map(.adopted = true)' "$REG" > "$T/r.json" && mv "$T/r.json" "$REG"
 check "autoclose: the owner's own tab, the read answer typed there -> closed with --adopt" ac_is closed
+acset; mkdir -p "$HOME_ROOT/.local/close"; echo 5 > "$HOME_ROOT/.local/close/$SID.prompt"
+check "autoclose: a prompt after the read answer -> kept" sh -c '"$0" autoclose "$1" --tty "$2" --pid "$3" --read-at 4 | grep -q "^kept: a new prompt"' "$TERM_SH" "$SID" "$TTY" "$PID"
+check "autoclose: a prompt after the read answer -> nothing typed" [ -z "$(keys)" ]
+check "autoclose: a prompt before the read answer does not stop it" sh -c '"$0" autoclose "$1" --tty "$2" --pid "$3" --read-at 6 | grep -q "^closed"' "$TERM_SH" "$SID" "$TTY" "$PID"
 acset term.close_on_read=off
 check "autoclose: switched off -> exit 3" [ "$(rc_of ac)" = 3 ]
 acset; session_file "$PID" "$SID"

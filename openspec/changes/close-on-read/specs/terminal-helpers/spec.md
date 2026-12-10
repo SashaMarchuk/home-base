@@ -26,8 +26,12 @@ The close-signal hook SHALL mark a session only when the owner's answer is exact
 - **THEN** autoclose keeps the tab and the draft is unchanged
 
 #### Scenario: A Codex tab
-- **WHEN** the hook ran in Codex's app-server with no tab and two Codex tabs in that folder show the turn's last reply
-- **THEN** autoclose keeps both and types nothing
+- **WHEN** the hook ran in Codex's app-server with no tab and two Codex tabs in that folder show the thread's name and the turn's last reply, or the only such tab is recorded for another thread
+- **THEN** autoclose keeps them and types nothing
+
+#### Scenario: A new prompt during the grace time
+- **WHEN** the owner sends another prompt after the read answer, before the closer acts
+- **THEN** autoclose keeps the tab
 
 #### Scenario: The process holds another session
 - **WHEN** the process on that tty holds another session id

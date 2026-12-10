@@ -263,6 +263,7 @@ be_procs() {
 }
 be_pid_cmd() { [ -f "$TERM_FAKE_DIR/proc/$1/cmd" ] || return 1; cat "$TERM_FAKE_DIR/proc/$1/cmd"; echo; }
 be_pid_tty() { cat "$TERM_FAKE_DIR/proc/$1/tty" 2>/dev/null; }
+be_codex_title() { cat "$TERM_FAKE_DIR/codex-titles/$2" 2>/dev/null; }   # be_codex_title <home> <id>: "codex-titles/<id>"
 be_codex_tabs() { # "<pid> <tty>" per fake process whose command is codex
   local d
   for d in "$TERM_FAKE_DIR"/proc/*; do

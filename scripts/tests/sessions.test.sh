@@ -1107,11 +1107,13 @@ check "codex: the draft is kept and the session runs (second half)" alive 901
 acx() { /bin/bash "$TERM_SH" autoclose "$C1" --codex-cwd "$W1" --codex-last "Eval 31 done." --read-at 1; }
 cfin() { mkdir -p "$HOME_ROOT/.local/finished"; printf 'repo=test/home\nissue=31\nat=1\n' > "$HOME_ROOT/.local/finished/$C1"; }
 cxset() { creset term.close_on_read=on term.close_on_read.grace=0; hand_tab ttyx1 901 "/opt/bin/codex" "$W1" w1 codex
-  rollout "$C1"; threads "$C1|900|0|cli|$W1"; mkdir -p "$GH_STUB_DIR/test__home/issues"; issue_final 31 "$C1"; cfin; printf '• Eval 31 done.\n' > "$(tabdir ttyx1)/body"; }
+  rollout "$C1"; threads "$C1|900|0|cli|$W1"; mkdir -p "$GH_STUB_DIR/test__home/issues"; issue_final 31 "$C1"; cfin
+  mkdir -p "$TERM_FAKE_DIR/codex-titles"; printf 'Run the eval' > "$TERM_FAKE_DIR/codex-titles/$C1"
+  printf '• Eval 31 done.\n  gpt · w1 · Run the eval\n' > "$(tabdir ttyx1)/body"; }
 cxset
 check "autoclose codex: the one tab showing the reply -> closed" sh -c '"$0" autoclose "$1" --codex-cwd "$2" --codex-last "Eval 31 done." --read-at 1 | grep -q "^closed"' "$TERM_SH" "$C1" "$W1"
 check "autoclose codex: it typed the exit command" [ "$(sent ttyx1 | head -1)" = /quit ]
-cxset; hand_tab ttyx3 904 "/opt/bin/codex" "$W1" w1 codex; printf '• Eval 31 done.\n' > "$(tabdir ttyx3)/body"
+cxset; hand_tab ttyx3 904 "/opt/bin/codex" "$W1" w1 codex; cp "$(tabdir ttyx1)/body" "$(tabdir ttyx3)/body"
 check "autoclose codex: two tabs show the reply -> kept" [ "$(acx | cut -c1-5)" = kept: ]
 check "autoclose codex: nothing typed in either" [ -z "$(keys ttyx1)$(keys ttyx3)" ]
 cxset; rm -f "$(tabdir ttyx1)/body"
@@ -1119,6 +1121,13 @@ check "autoclose codex: no tab shows the reply -> kept, nothing typed" [ "$(acx 
 cxset; printf 'half a thought' > "$(tabdir ttyx1)/box"
 check "autoclose codex: a draft -> kept" [ "$(acx | cut -c1-5)" = kept: ]
 check "autoclose codex: the draft is intact" [ "$(cat "$(tabdir ttyx1)/box")" = "half a thought" ]
+cxset; printf '• Eval 31 done.\n  gpt · w1 · Another thread\n' > "$(tabdir ttyx1)/body"
+check "autoclose codex: the reply shows but not the thread's title -> kept, nothing typed" [ "$(acx | cut -c1-5)$(keys ttyx1)" = kept: ]
+cxset; codex_rec ttyx1 "$C2" 901 "$W1"
+check "autoclose codex: a tab recorded for another thread -> kept, nothing typed" [ "$(acx | cut -c1-5)$(keys ttyx1)" = kept: ]
+check "autoclose codex: its record still names that thread" [ "$(jq -r .id "$HOME_ROOT/.local/codex-threads/ttyx1")" = "$C2" ]
+cxset; rm -f "$TERM_FAKE_DIR/codex-titles/$C1"
+check "autoclose codex: the thread's title cannot be read -> kept" [ "$(acx | cut -c1-5)$(keys ttyx1)" = kept: ]
 creset; codex_tab ttyx1 901; claim 31 "$C1"; : > "$(tabdir ttyx1)/busy"
 check "codex: park refuses a running turn, no key" [ "$(rc_of ts park ttyx1 --adopt --issue 31)" = 3 ]
 check "codex: park refuses a running turn, no key (second half)" [ -z "$(keys ttyx1)" ]

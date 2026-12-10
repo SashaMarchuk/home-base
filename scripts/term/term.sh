@@ -249,7 +249,8 @@ be_screen() { # be_screen <tty> <tab> -> screen text; rc 4 when the tab is gone
     tmux capture-pane -p -t "$p" 2>/dev/null || return 4
     return 0
   fi
-  out=$(osa_session screen "$1" "$2") || return 4
+  # iTerm2's AppleScript fails now and then while it redraws ("Invalid index"): one more read before "gone"
+  out=$(osa_session screen "$1" "$2" 2>/dev/null) || { sleep 0.5; out=$(osa_session screen "$1" "$2"); } || return 4
   [ "$out" = "TERM-SH-NOTFOUND" ] && return 4
   printf '%s\n' "$out"
 }
@@ -492,6 +493,14 @@ be_codex_threads() { # be_codex_threads <codex home> -> "id US created_at US arc
   db=$(ls -t "$1"/state_*.sqlite 2>/dev/null | head -1)
   [ -n "$db" ] || return 1
   sqlite3 -readonly -separator "$US" "$db" 'select id, created_at, archived, source, cwd from threads' 2>/dev/null
+}
+
+be_codex_title() { # be_codex_title <codex home> <thread id> -> the thread's title; rc 1 when unreadable
+  local db
+  case "$2" in ''|*[!0-9A-Za-z-]*) return 1 ;; esac
+  db=$(ls -t "$1"/state_*.sqlite 2>/dev/null | head -1)
+  [ -n "$db" ] || return 1
+  sqlite3 -readonly "$db" "select coalesce(nullif(name, ''), title) from threads where id = '$2'" 2>/dev/null
 }
 
 be_codex_turn() { # be_codex_turn <thread id> -> idle | busy, from the thread's rollout file; rc 1 when it cannot be read
@@ -1792,7 +1801,7 @@ cmd_autoclose() { # autoclose <session id> --tty T --pid P [--read-at S]: the on
   # runs that session, waits for the screen to settle, then runs close itself (every check, the box probe); a
   # registered worker tab as close does it, any other tab (the owner's own, a Codex tab) with --adopt: the read
   # answer typed in that very tab is the owner's word on it (term.close_on_read.owner_tabs, default on).
-  local sid tty="" pid="" ra="" fin repo issue lockd grace kind=claude reg sf ct out rc=1 i=0 args ccwd="" clast="" cands p t
+  local sid tty="" pid="" ra="" fin repo issue lockd grace kind=claude reg sf ct out rc=1 i=0 args ccwd="" clast="" cands p t ctitle scr again=0
   [ $# -ge 1 ] || die 2 "usage: autoclose <session id> --tty T --pid P | --codex-cwd DIR --codex-last TEXT [--read-at S]"
   sid=$1; shift
   while [ $# -gt 0 ]; do
@@ -1828,14 +1837,28 @@ cmd_autoclose() { # autoclose <session id> --tty T --pid P [--read-at S]: the on
       '{time: $at, session: $s, event: "autoclose", tty: $t, result: $r, seconds: ($at - $ra)}' >> "$LOCAL_DIR/close/log.jsonl" 2>/dev/null
     rmdir "$lockd" 2>/dev/null; echo "$1"
   }
+  newer_prompt() { # a prompt after the read answer (a new task, a message, a cron) cancels this closer
+    local p
+    p=$(head -1 "$LOCAL_DIR/close/$sid.prompt" 2>/dev/null); case "$p" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$p" -gt "$ra" ]
+  }
   grace=$(cfg term.close_on_read.grace 10); case "$grace" in ''|*[!0-9]*) grace=10 ;; esac
   sleep "$grace"   # the turn's last lines and the box (a suggestion is drawn after the turn) settle
+  newer_prompt && { ac_end "kept: a new prompt came after the read answer"; return 0; }
   if [ -n "$ccwd" ]; then   # a Codex tab (its hooks run with no tab): the one codex tab in that folder showing that reply
+    # The thread's own title (Codex draws it in the tab's footer) and the reply's last line must both show, and a
+    # tab recorded for another thread with the same process is never relabelled
+    ctitle=$(be_codex_title "${CODEX_HOME:-$HOME/.codex}" "$sid") && [ -n "$ctitle" ] ||
+      { ac_end "kept: the title of Codex thread $sid cannot be read"; return 0; }
     cands=""
     while read -r p t; do
       case "$t" in ''|*[!A-Za-z0-9]*) continue ;; esac
       [ "$(be_pid_cwd "$p")" = "$ccwd" ] || continue
-      be_screen "$t" "" 2>/dev/null | tr -s ' \n' ' ' | grep -qF -- "$(printf '%s' "$clast" | tr -s ' ' ' ')" || continue
+      ct=$(jq -r '"\(.id // "") \(.pid // "")"' "$LOCAL_DIR/codex-threads/$t" 2>/dev/null) || ct=""
+      [ -n "$ct" ] && [ "${ct#* }" = "$p" ] && [ "${ct%% *}" != "$sid" ] && continue
+      scr=$(be_screen "$t" "" 2>/dev/null | tr -s ' \n' ' ') || continue
+      printf '%s' "$scr" | grep -qF -- "$(printf '%s' "$clast" | tr -s ' ' ' ')" || continue
+      printf '%s' "$scr" | grep -qF -- "$(printf '%s' "$ctitle" | tr -s ' ' ' ' | cut -c1-40)" || continue
       cands="$cands$p $t
 "
     done <<EOF
@@ -1867,8 +1890,15 @@ EOF
     args+=(--adopt)
   fi
   while :; do   # a turn still running is waited for (one minute at most), never interrupted
+    newer_prompt && { ac_end "kept: a new prompt came after the read answer"; return 0; }
     out=$("$TERM_SH_DIR/term.sh" "${args[@]}" 2>&1); rc=$?
-    case "$out" in *"a turn is running"*) [ $i -lt 6 ] || break; i=$((i + 1)); sleep 10 ;; *) break ;; esac
+    case "$out" in
+      *"a turn is running"*) [ $i -lt 6 ] || break; i=$((i + 1)); sleep 10 ;;
+      # a screen caught mid-redraw reads back wrong once: one more probe after a pause (an x left behind reads
+      # as a draft then, and the tab is kept)
+      *"box=unsure"*|*"differs after the probe"*|*"did not read back"*) [ "${again:-0}" = 0 ] || break; again=1; sleep 8 ;;
+      *) break ;;
+    esac
   done
   ac_end "$( [ $rc = 0 ] && echo closed || echo kept ): $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"
 }
