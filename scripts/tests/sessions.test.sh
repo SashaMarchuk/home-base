@@ -484,6 +484,9 @@ ts freeze --all --hard >/dev/null 2>&1
 check "draft: kept as kept:draft" [ "$(outcome ttyw1)" = kept:draft ]
 check "draft: only the probe and its backspace" [ "$(keys ttyw1 | tr '\n' ' ')" = "type:x key:bs " ]
 check "draft: text kept" [ "$(cat "$(tabdir ttyw1)/box")" = "half written thought" ]
+reset "${FKEYS[@]}"; live ttyw1 801 "$W1" w7 "$S1"; printf 'keep me' > "$(tabdir ttyw1)/box"; : > "$(tabdir ttyw1)/drop-typing"
+ts freeze --all --hard >/dev/null 2>&1
+check "unproven box: kept as kept:unsure, never called a draft" [ "$(outcome ttyw1) $(cat "$(tabdir ttyw1)/box")" = "kept:unsure keep me" ]
 reset "${FKEYS[@]}" term.freeze.drafts=save; live ttyw1 801 "$W1" w7 "$S1"; printf 'half written thought' > "$(tabdir ttyw1)/box"
 ts freeze --all --hard >/dev/null 2>&1
 check "draft: a hand-written drafts=save still keeps the tab" [ "$(outcome ttyw1) $(cat "$(tabdir ttyw1)/box")" = "kept:draft half written thought" ]
@@ -944,7 +947,7 @@ check "resume: no resume line -> exit 3, never the word null (second half)" [ ! 
 # ---------------------------------------------------------------- faults of the first real-tab check
 # 1. a placeholder hint in an empty box is not a draft
 reset "${FKEYS[@]}"; live ttyw1 801 "$W1" w7 "$S1"; printf 'Try "fix the tests"' > "$(tabdir ttyw1)/placeholder"
-check "placeholder: the state reads it as text" [ "$(ts state ttyw1)" = draft ]
+check "placeholder: the state reads it as text" [ "$(ts state ttyw1)" = text ]
 check "placeholder: freeze --hard closes the tab" [ "$(rc_of ts freeze ttyw1 --hard)" = 0 ]
 check "placeholder: freeze --hard closes the tab (second half)" [ "$(outcome ttyw1)" = exited ]
 check "placeholder: one probe, taken back, then /exit" [ "$(keys ttyw1 | tr '\n' ' ')" = "type:x key:bs type:/exit key:cr type:exit key:cr " ]

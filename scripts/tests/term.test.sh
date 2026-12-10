@@ -180,7 +180,7 @@ check "r4 no key went to the notice" [ ! -f "$(tabdir "$TTY")/notice-keys" ]
 reset; new_tab; notice
 check "r4 notice + empty box -> state idle" [ "$(ts state "$TTY")" = idle ]
 reset; new_tab; notice; put box "half written"
-check "r4 notice + draft -> state draft" [ "$(ts state "$TTY")" = draft ]
+check "r4 notice + text -> state text" [ "$(ts state "$TTY")" = text ]
 check "r4 notice + draft -> send waits, nothing sent" [ "$(rc_of ts send "$TTY" hello --timeout 1)" = 5 ]
 check "r4 notice + draft: draft kept" [ "$(cat "$(tabdir "$TTY")/box")" = "half written" ]
 reset; new_tab; notice; : > "$(tabdir "$TTY")/busy"
@@ -225,7 +225,7 @@ check "r5 real draft -> timeout" [ "$(rc_of ts send "$TTY" "real message" --time
 check "r5 draft kept intact" [ "$(cat "$(tabdir "$TTY")/box")" = "half written thought" ]
 check "r5 nothing submitted over a draft" [ -z "$(sent)" ]
 check "r5 probed once only" [ "$(keys | grep -c 'type:x')" = 1 ]
-check "r5 state reports draft" [ "$(ts state "$TTY")" = draft ]
+check "r5 state reports text, never draft" [ "$(ts state "$TTY")" = text ]
 
 # ---------------------------------------------------------------- rule 6: swallowed Enter
 reset; new_tab; put swallow 1
@@ -962,12 +962,17 @@ check "r19 parse: spaces removed for comparing" [ "$(bnorm claude-multiline-draf
 
 # state: text in the box exits 3, so "state && close" cannot run past it
 reset; new_tab --issue 12; issue 12 final; put box "half a thought"
-check "r19 state draft -> exit 3" [ "$(rc_of ts state "$TTY")" = 3 ]
-check "r19 state draft still prints draft" [ "$(cat "$T/out")" = draft ]
+check "r19 state text -> exit 3" [ "$(rc_of ts state "$TTY")" = 3 ]
+check "r19 state prints text, never draft" [ "$(cat "$T/out")" = text ]
+check "r19 state says the text is unproven and names the probe" grep -q "unproven.*term.sh probe $TTY" "$T/err"
 check "r19 state && close: close never runs" not sh -c '"$@" state "$0" && "$@" close "$0"' "$TTY" /bin/bash "$TERM_SH"
 check "r19 state && close: draft kept" [ "$(cat "$(tabdir "$TTY")/box")" = "half a thought" ]
 check "r19 state types nothing" [ -z "$(keys)" ]
 reset; new_tab; check "r19 state idle -> exit 0" [ "$(rc_of ts state "$TTY")" = 0 ]
+# a dim suggestion (the case of home#195) reads as text, exit 3; only the probe calls it a suggestion
+reset; new_tab; put ghost "log in again to both accounts"
+check "r19 state over a suggestion -> text, exit 3" [ "$(rc_of ts state "$TTY") $(cat "$T/out")" = "3 text" ]
+check "r19 probe over a suggestion -> box=suggestion, exit 0" [ "$(rc_of ts probe "$TTY") $(cat "$T/out")" = "0 box=suggestion" ]
 
 # close: every close probes, the empty box included, and says what the box held
 reset; new_tab --issue 12; issue 12 final
@@ -1040,11 +1045,16 @@ check "r19 probe draft -> box=draft" [ "$(cat "$T/out")" = box=draft ]
 check "r19 probe draft kept" [ "$(cat "$(tabdir "$TTY")/box")" = "draft here" ]
 reset; new_tab; dialog 0
 check "r19 probe on a dialog -> exit 3, no key" [ "$(rc_of ts probe "$TTY")" = 3 ]
+check "r19 probe on a dialog -> box=unsure" [ "$(cat "$T/out")" = box=unsure ]
 check "r19 dialog: nothing typed" [ -z "$(keys)" ]
 reset; new_tab; : > "$(tabdir "$TTY")/busy"
 check "r19 probe on a busy tab -> exit 3, no key" [ "$(rc_of ts probe "$TTY")" = 3 ]
+check "r19 probe on a busy tab -> box=unsure" [ "$(cat "$T/out")" = box=unsure ]
 check "r19 busy: nothing typed" [ -z "$(keys)" ]
 check "r19 probe refuses a tab this home did not open" [ "$(rc_of ts probe ttyz9)" != 0 ]
+reset; hand_tab_plain; printf 'some text' > "$TERM_FAKE_DIR/tabs/ttyh9/box"
+check "r19 probe on a live tab outside the registry -> exit 3, box=unsure" [ "$(rc_of ts probe ttyh9) $(cat "$T/out")" = "3 box=unsure" ]
+check "r19 outside the registry: nothing typed" [ ! -s "$TERM_FAKE_DIR/tabs/ttyh9/keys" ]
 
 echo "term.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
