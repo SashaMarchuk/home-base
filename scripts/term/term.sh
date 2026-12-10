@@ -477,6 +477,7 @@ be_self_pid() { echo $$; }   # this script's own process: the start of the walk 
 be_pid_env() { ps eww -o command= -p "$1" 2>/dev/null; }   # -> the command line, then its environment (own processes)
 be_pid_cwd() { lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1; }
 be_kill() { kill -TERM "$1"; }
+be_codex_tabs() { ps -axo pid=,tty=,command= 2>/dev/null | awk '{ n = split($3, q, "/"); if (q[n] == "codex" && $2 ~ /^ttys?[0-9]+$/) print $1, $2 }'; }   # "<pid> <tty>" per codex process on a tab
 be_ps_tree() { ps -ww -axo pid=,ppid=,command= 2>/dev/null; }   # -> "<pid> <ppid> <command>"
 be_tmux_name() { # be_tmux_name <base> -> a tmux session name not in use: <base>, else <base>-2, <base>-3, ...
   local n=1 c=$1
@@ -814,6 +815,7 @@ adopt_target() { # adopt_target <target>: after resolve; verify a tab the owner 
     return 0
   fi
   sid=$(cmdline_sid "$cmd")
+  case " $cmd " in *" --fork-session "*) sid="" ;; esac   # a fork runs under a new id: the session file names it
   cwd=$(be_pid_cwd "$pids")
   T_PID=$pids; T_ALIVE=1; T_ADOPTED=1; ADOPT_NEW=1
   sf=$(session_of_pid "$pids") || sf=""
@@ -1790,20 +1792,26 @@ cmd_autoclose() { # autoclose <session id> --tty T --pid P [--read-at S]: the on
   # runs that session, waits for the screen to settle, then runs close itself (every check, the box probe); a
   # registered worker tab as close does it, any other tab (the owner's own, a Codex tab) with --adopt: the read
   # answer typed in that very tab is the owner's word on it (term.close_on_read.owner_tabs, default on).
-  local sid tty="" pid="" ra="" fin repo issue lockd grace kind=claude reg sf ct out rc=1 i=0 args
-  [ $# -ge 1 ] || die 2 "usage: autoclose <session id> --tty T --pid P [--read-at S]"
+  local sid tty="" pid="" ra="" fin repo issue lockd grace kind=claude reg sf ct out rc=1 i=0 args ccwd="" clast="" cands p t
+  [ $# -ge 1 ] || die 2 "usage: autoclose <session id> --tty T --pid P | --codex-cwd DIR --codex-last TEXT [--read-at S]"
   sid=$1; shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --tty) tty=${2:-}; shift 2 ;;
       --pid) pid=${2:-}; shift 2 ;;
       --read-at) ra=${2:-}; shift 2 ;;
+      --codex-cwd) ccwd=${2:-}; shift 2 ;;
+      --codex-last) clast=${2:-}; shift 2 ;;
       *) die 2 "autoclose: unknown option '$1'" ;;
     esac
   done
   is_uuid "$sid" || die 2 "autoclose needs a session id"
-  printf '%s' "$tty" | grep -Eq '^[A-Za-z0-9]+$' || die 2 "autoclose needs --tty <tty>"
-  case "$pid" in ''|*[!0-9]*) die 2 "autoclose needs --pid N" ;; esac
+  if [ -z "$ccwd" ]; then
+    printf '%s' "$tty" | grep -Eq '^[A-Za-z0-9]+$' || die 2 "autoclose needs --tty <tty>"
+    case "$pid" in ''|*[!0-9]*) die 2 "autoclose needs --pid N" ;; esac
+  else
+    [ -n "$clast" ] || die 2 "autoclose --codex-cwd needs --codex-last"
+  fi
   case "$ra" in ''|*[!0-9]*) ra=$(date +%s) ;; esac
   need_helpers; find_caller
   [ "$IN_SESSION" = 0 ] || die 3 "autoclose runs only detached from the close-signal hook, never inside a session"
@@ -1822,6 +1830,27 @@ cmd_autoclose() { # autoclose <session id> --tty T --pid P [--read-at S]: the on
   }
   grace=$(cfg term.close_on_read.grace 10); case "$grace" in ''|*[!0-9]*) grace=10 ;; esac
   sleep "$grace"   # the turn's last lines and the box (a suggestion is drawn after the turn) settle
+  if [ -n "$ccwd" ]; then   # a Codex tab (its hooks run with no tab): the one codex tab in that folder showing that reply
+    cands=""
+    while read -r p t; do
+      case "$t" in ''|*[!A-Za-z0-9]*) continue ;; esac
+      [ "$(be_pid_cwd "$p")" = "$ccwd" ] || continue
+      be_screen "$t" "" 2>/dev/null | tr -s ' \n' ' ' | grep -qF -- "$(printf '%s' "$clast" | tr -s ' ' ' ')" || continue
+      cands="$cands$p $t
+"
+    done <<EOF
+$(be_codex_tabs)
+EOF
+    [ "$(printf '%s' "$cands" | grep -c .)" = 1 ] ||
+      { ac_end "kept: $(printf '%s' "$cands" | grep -c .) Codex tabs in $ccwd show that reply, not exactly one"; return 0; }
+    read -r pid tty <<EOF
+$cands
+EOF
+    # the thread record session-start writes when it can (rule: a Codex tab is acted on only with one)
+    mkdir -p "$LOCAL_DIR/codex-threads"
+    ( umask 077; jq -n --arg id "$sid" --argjson pid "$pid" --arg cwd "$ccwd" --argjson time "$(date +%s)" \
+        '{id: $id, pid: $pid, cwd: $cwd, time: $time}' > "$LOCAL_DIR/codex-threads/$tty" ) || { ac_end "kept: no thread record could be written"; return 0; }
+  fi
   # the tab still runs the session that answered: the same process on the same tty, holding that session id
   [ "$(be_pid_tty "$pid" 2>/dev/null)" = "$tty" ] || { ac_end "kept: the session process left $tty"; return 0; }
   [ "$(first_base "$(be_pid_cmd "$pid" 2>/dev/null)")" = codex ] && kind=codex

@@ -62,7 +62,10 @@ case "$EV" in
     ra=$(head -1 "$D/$SID.read"); case "$ra" in ''|*[!0-9]*) ra=$NOW ;; esac
     rm -f "$D/$SID.read"   # one turn end per mark
     bg=$(printf '%s' "$IN" | jq -r '((.background_tasks // []) | length) + ((.session_crons // []) | length)' 2>/dev/null)
-    [ "${bg:-0}" = 0 ] || { log "turn ended with $bg background task(s) or cron(s): kept"; exit 0; }
+    if [ "${bg:-0}" != 0 ]; then
+      log "turn ended with $bg background task(s) or cron(s): kept ($(printf '%s' "$IN" | jq -c '[(.background_tasks // [])[], (.session_crons // [])[]] | map(if type == "object" then (.type // .kind // "task") + ":" + ((.description // .name // .id // "") | tostring | .[0:40]) else tostring end)' 2>/dev/null))"
+      exit 0
+    fi
     # the tab: the nearest claude or codex process above this hook, and its tty
     pid=$$; n=0; apid=""
     while [ $n -lt 64 ]; do
@@ -74,12 +77,22 @@ case "$EV" in
     done
     [ -n "$apid" ] || { log "no session process found above the hook: kept"; exit 0; }
     tty=$(ps -o tty= -p "$apid" 2>/dev/null | tr -d ' ')
-    case "$tty" in ''|*[!A-Za-z0-9]*) log "the session has no tty: kept"; exit 0 ;; esac
+    case "$tty" in ''|*[!A-Za-z0-9]*)
+      # Codex runs its hooks in a background app-server with no tab: the closer finds the one Codex tab in
+      # this folder whose screen shows the last line of this turn's reply
+      [ "$(ps -o command= -p "$apid" 2>/dev/null | awk '{ n = split($1, p, "/"); print p[n]; exit }')" = codex ] ||
+        { log "the session has no tty: kept"; exit 0; }
+      cwd=$(printf '%s' "$IN" | jq -r '.cwd // empty' 2>/dev/null)
+      last=$(printf '%s' "$IN" | jq -r '.last_assistant_message // ""' 2>/dev/null | grep -v '^[[:space:]]*$' | tail -1 | sed 's/^[[:space:]]*//' | cut -c1-60)
+      [ -n "$cwd" ] && [ -n "$last" ] || { log "Codex: no folder or reply to find the tab by: kept"; exit 0; }
+      set -- --codex-cwd "$cwd" --codex-last "$last"; tty="(Codex tab in $cwd)" ;;
+    *) set -- --tty "$tty" --pid "$apid" ;;
+    esac
     log "closer started for $tty"
     # detached (own session, no open descriptors), without the session's identity, so it is not the caller
     env -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT \
       perl -MPOSIX -e 'exit 0 if fork; POSIX::setsid(); exec @ARGV' \
-      "$HERE/term/term.sh" autoclose "$SID" --tty "$tty" --pid "$apid" --read-at "$ra" </dev/null >/dev/null 2>&1
+      "$HERE/term/term.sh" autoclose "$SID" "$@" --read-at "$ra" </dev/null >/dev/null 2>&1
     ;;
 esac
 exit 0
