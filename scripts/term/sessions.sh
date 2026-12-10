@@ -402,6 +402,8 @@ session_name() { # session_name <session id> -> the name its launch passes with 
 $(printf '%s' "$e" | jq -r '[(.role // ""), (.cwd // ""), (.issue // "" | tostring), (.name // ""), (if .adopted == true then "1" else "0" end)] | join("\u001f")')
 EOF
   # an adopted tab is named only by the name recorded when it was adopted (its own title then)
+  # a generic name (a fresh or resumed session's "Chat", the command's or a shell's name) names nothing
+  printf '%s' "$name" | grep -Eqix 'chat|claude|codex|-?(zsh|bash|sh|ksh|fish)' && name=""
   if [ "$adopted" = 1 ]; then [ -n "$name" ] || return 0; role=named; fi
   case "$role" in
     named) ;;
