@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# name-window: a short window name for a group of terminal tabs that has no term.group.<g>.title (.local/config).
+# term.sh runs it once per such group and keeps the answer in .local/window-titles.json; term.name_window in
+# .local/config names another command with the same contract, or off (the group's key names its window).
+#
+#   name-window <group> <its folders, comma-separated> -> one line: the name; exit 1 when no model answered
+#
+# It asks the cheapest model of the agent CLI this home launches (launch.command): Claude Code with the alias in
+# term.name_model (default haiku); Codex only with the model term.name_model names (no default: exit 1).
+# What leaves the machine: the group's key and its folder paths (the home folder written as ~).
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+. "$HERE/../lib/config"
+[ $# -eq 2 ] || { echo "usage: name-window <group> <folders, comma-separated>" >&2; exit 2; }
+local_key() { cfg_read_file "$HOME_ROOT/.local/config" "$1" 2>/dev/null || printf '%s\n' "${2:-}"; }
+
+cmd=$(local_key launch.command claude); cmd=${cmd##*/}
+model=$(local_key term.name_model)
+folders=$(printf '%s' "$2" | sed "s#$HOME/#~/#g")
+prompt="Name a terminal window that groups work sessions. The group's key is \"$1\"; its sessions work in these folders: $folders. Answer with the window name only: 1 to 3 words, at most 24 characters, no quotes, no punctuation at the end."
+
+case "$cmd" in
+  codex) [ -n "$model" ] || exit 1
+         out=$(codex exec --skip-git-repo-check -m "$model" "$prompt" 2>/dev/null </dev/null | tail -1) || exit 1 ;;
+  *)     out=$(claude -p --model "${model:-haiku}" "$prompt" 2>/dev/null </dev/null) || exit 1 ;;
+esac
+out=$(printf '%s\n' "$out" | grep . | tail -1 | sed 's/^[[:space:]"'"'"'`]*//; s/[[:space:]"'"'"'`.]*$//')
+[ -n "$out" ] || exit 1
+printf '%s\n' "$out"

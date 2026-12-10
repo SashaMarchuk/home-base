@@ -570,5 +570,113 @@ check "regroup shared -> exit 0" [ "$(rc_of ts regroup)" = 0 ]
 check "regroup shared: both left w1" [ "$(cat "$(tabdir ttyr1)/window")" != w1 ]
 check "regroup shared: into one new window" [ "$(cat "$(tabdir ttyr1)/window")" = "$(cat "$(tabdir ttyr2)/window")" ]
 
+# ---------------------------------------------------------------- window and tab names
+DOT=$'\xc2\xb7'   # the middle dot in a default session name
+wtitle() { cat "$TERM_FAKE_DIR/wtitle/$1" 2>/dev/null; }
+ttitle() { cat "$(tabdir "$1")/title" 2>/dev/null; }
+win() { cat "$(tabdir "$1")/window"; }
+opened() { local o; o=$(ts open "$@" 2>>"$T/err") || return 1; OS=${o%% *}; o=${o#* }; OT=${o%% *}; }   # sets OS (session id) and OT (tty)
+: > "$T/err"
+reset "term.group.g1.title=Group One"
+check "names open: opens" opened "$W1" --issue 7
+check "names open: the new window takes the group's title" [ "$(wtitle "$(win "$OT")")" = "Group One" ]
+check "names open: the tab is checked after the session's name" grep -qxF "$OT home #7 60" "$TERM_FAKE_DIR/names-later"
+check "names open: the tab shows the session's name" [ "$(ttitle "$OT")" = "home #7" ]
+check "names open: the name is passed to the agent too" grep -qF -- "--name 'home #7'" "$TERM_FAKE_DIR/launches"
+check "names open: no namer asked for a group with a title" [ ! -f "$TERM_FAKE_DIR/namer" ]
+check "names open: nothing typed" nokeys "$OT"
+first=$OT
+check "names open: a second tab of g1 opens" opened "$W1" --issue 8
+check "names open: it joins the group's window" [ "$(win "$OT")" = "$(win "$first")" ]
+check "names open: the window's name is checked and stays" grep -qxF "WINDOW $OT same Group One" "$TERM_FAKE_DIR/names"
+printf 'Wrong' > "$TERM_FAKE_DIR/wtitle/$(win "$first")"
+check "names open: a third tab opens" opened "$W1" --issue 9
+check "names open: a wrong window name is fixed" [ "$(wtitle "$(win "$first")")" = "Group One" ] && grep -qxF "WINDOW $OT named Group One" "$TERM_FAKE_DIR/names"
+# a group without a title: the namer names it once, the answer is kept
+reset
+printf 'Second Group\n' > "$TERM_FAKE_DIR/namer-answer"
+check "names namer: opens" opened "$W2" --issue 3
+check "names namer: the namer got the group and its folders" [ "$(cat "$TERM_FAKE_DIR/namer")" = "g2 $W2" ]
+check "names namer: the window takes its answer" [ "$(wtitle "$(win "$OT")")" = "Second Group" ]
+check "names namer: the answer is kept" [ "$(jq -r .g2 "$HOME_ROOT/.local/window-titles.json")" = "Second Group" ]
+rm -f "$TERM_FAKE_DIR/namer-answer"
+check "names namer: a second open asks no namer again" opened "$W2" --issue 4 && [ "$(grep -c . "$TERM_FAKE_DIR/namer")" = 1 ]
+rm -f "$HOME_ROOT/.local/window-titles.json"
+check "names namer: no answer -> the key with a capital" opened "$W2" --issue 5 && [ "$(wtitle "$(win "$OT")")" = "G2" ]
+reset term.name_window=off
+check "names namer off: opens" opened "$W1" --issue 3
+check "names namer off: no namer asked, the key names the window" [ ! -f "$TERM_FAKE_DIR/namer" ] && [ "$(wtitle "$(win "$OT")")" = "G1" ]
+rm -f "$HOME_ROOT/.local/window-titles.json"
+# a role's window is named by its value; the orchestrator's tab by its default name
+reset term.role.orchestrator.window=Orchestrators
+check "names role: opens" opened "$W1" --role orchestrator
+check "names role: the window is named after the role's window" [ "$(wtitle "$(win "$OT")")" = "Orchestrators" ]
+check "names role: the tab gets the orchestrator's name" [ "$(ttitle "$OT")" = "Orchestrator ${DOT} g1" ]
+# off, no namer, tmux, no groups
+reset term.names=off "term.group.g1.title=Group One"
+check "names off: opens" opened "$W1" --issue 3
+check "names off: nothing named" [ ! -f "$TERM_FAKE_DIR/names" ] && [ ! -f "$TERM_FAKE_DIR/names-later" ]
+reset "term.group.g1.title=Group One"; : > "$TERM_FAKE_DIR/no-namer"; : > "$T/err"
+check "names without a namer: open still works" opened "$W1" --issue 3
+check "names without a namer: a note says so" grep -q "not named: no namer" "$T/err"
+rm -f "$TERM_FAKE_DIR/no-namer"
+reset "term.group.g1.title=Group One"
+check "names tmux: opens" opened "$W1" --issue 3 --tmux
+check "names tmux: a tmux pane is not named" [ ! -f "$TERM_FAKE_DIR/names" ] && [ ! -f "$TERM_FAKE_DIR/names-later" ]
+printf '%s\n' terminal_helpers=on term.max_workers=4 "term.sessions_dirs=$TERM_FAKE_DIR/profiles/*/sessions" > "$HOME_ROOT/.local/config"
+check "names no groups: opens in the current window" opened "$W1" --issue 3
+check "names no groups: the window keeps its name, the tab is named" not grep -q '^WINDOW' "$TERM_FAKE_DIR/names" && [ "$(ttitle "$OT")" = "home #3" ]
+# TERM_SH_NAME_WAIT=0: both at once, no detached check
+reset "term.group.g1.title=Group One"
+check "names wait 0: opens" env TERM_SH_NAME_WAIT=0 /bin/bash "$TERM_SH" open "$W1" --issue 3
+check "names wait 0: no detached check, both named" [ ! -f "$TERM_FAKE_DIR/names-later" ] && grep -q '^TAB ttyf1 named home #3$' "$TERM_FAKE_DIR/names"
+# resume and reopen name their tabs too
+reset "term.group.g1.title=Group One" "term.group.g2.title=Group Two"
+live ttyx9 959 "$W1" "$S5" w9; entry "$S1" ttyx1 tab-old-1 901 "$W1"; entry "$S2" ttyx2 tab-old-2 902 "$W2" '{"adopted": true, "role": "owner", "name": "my own tab"}'
+check "names reopen: exit 0" [ "$(rc_of ts reopen --lost)" = 0 ]
+t1=$(field "$S1" .tty); t2=$(field "$S2" .tty)
+check "names reopen: each group's window is named" [ "$(wtitle "$(win "$t1")")" = "Group One" ] && [ "$(wtitle "$(win "$t2")")" = "Group Two" ]
+check "names reopen: the worker's tab gets its name" [ "$(ttitle "$t1")" = "home ${DOT} g1" ]
+check "names reopen: an adopted tab gets the name it had" [ "$(ttitle "$t2")" = "my own tab" ] && grep -qF -- "--resume $S2 --name 'my own tab'" "$TERM_FAKE_DIR/launches"
+# adopt records the tab's own title as its name, never a generic one
+reset
+live ttyr1 801 "$W1" "$S1" w1; printf 'Fix the login page' > "$(tabdir ttyr1)/title"
+live ttyr2 802 "$W1" "$S2" w1; printf 'Chat' > "$(tabdir ttyr2)/title"
+ts adopt ttyr1 ttyr2 >/dev/null 2>&1
+check "names adopt: the title is kept as the name" [ "$(field "$S1" .name)" = "Fix the login page" ]
+check "names adopt: a generic title is not" [ "$(field "$S2" .name)" = null ]
+# names: check and fix this home's live tabs and their windows
+reset "term.group.g1.title=Group One"
+live ttyr1 801 "$W1" "$S1" w1; live ttyr2 802 "$W1" "$S2" w1; live ttyr3 803 "$W1" "$S3" w2; hand_tab ttyr4 804 "claude --model opus" "$W2" w2
+live ttyr5 805 "$W1" "$S5" w3
+ts adopt ttyr1 ttyr2 ttyr3 ttyr5 >/dev/null 2>&1
+jq --arg a "$S1" --arg b "$S5" 'map(if .session_id == $a then .name = "first" elif .session_id == $b then .name = "fifth" else . end)' "$REG" > "$REG.x" && mv "$REG.x" "$REG"
+printf 'first' > "$(tabdir ttyr1)/title"; mkdir -p "$TERM_FAKE_DIR/wtitle"; printf 'Wrong' > "$TERM_FAKE_DIR/wtitle/w1"
+: > "$(tabdir ttyr5)/split"
+cp "$REG" "$T/reg.before"
+check "names --dry-run -> exit 0" [ "$(rc_of ts names --dry-run)" = 0 ]
+check "names --dry-run: the plan" out_has "NAME ttyr1 window 'Group One' tab 'first'" && out_has "NAME ttyr2 window 'Group One' tab '-'"
+check "names --dry-run: a tab in a shared window with no name of its own is not planned" not grep -q ttyr3 "$T/out"
+check "names --dry-run wrote nothing" [ "$(wtitle w1)" = Wrong ] && [ ! -f "$TERM_FAKE_DIR/names" ]
+check "names -> exit 0" [ "$(rc_of ts names)" = 0 ]
+check "names: a wrong window name is fixed" [ "$(wtitle w1)" = "Group One" ]
+check "names: a right tab title stays" out_has "TAB ttyr1 same first"
+check "names: a window shared with another group keeps its name" [ -z "$(wtitle w2)" ]
+check "names: no window line for the shared window" not grep -q "^WINDOW ttyr3" "$T/out"
+check "names: a split tab is never named" out_has "TAB ttyr5 split fifth" && [ -z "$(ttitle ttyr5)" ]
+check "names: the tab of another home is left alone" not grep -q ttyr4 "$T/out"
+check "names typed nothing and left the registry" nokeys ttyr1 ttyr2 ttyr3 ttyr5 && cmp -s "$REG" "$T/reg.before"
+: > "$TERM_FAKE_DIR/no-namer"
+check "names without a namer -> exit 3" [ "$(rc_of ts names)" = 3 ]
+rm -f "$TERM_FAKE_DIR/no-namer"
+check "names off -> says so" [ "$(config term.names=off; rc_of ts names; cat "$T/out")" = "0
+names are off (term.names=off)" ]
+# regroup names the windows after it moved the tabs
+reset "term.group.g1.title=Group One"
+live ttyr1 801 "$W1" "$S1" w1; live ttyr2 802 "$W1" "$S2" w2
+ts adopt ttyr1 ttyr2 >/dev/null 2>&1
+check "names regroup -> exit 0" [ "$(rc_of ts regroup)" = 0 ]
+check "names regroup: the group's window is named" [ "$(wtitle w1)" = "Group One" ]
+
 echo "recover.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

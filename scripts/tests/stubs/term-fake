@@ -240,6 +240,36 @@ be_move() { # <anchor tty|new> <tty> [first]: $TERM_FAKE_DIR/no-mover: no mover 
   echo "MOVED $2 $w"
 }
 
+be_name() { # <tty> <window name|-> <tab name|->: $TERM_FAKE_DIR/no-namer: no namer (rc 3); a window's title is the file
+  # wtitle/<window>, a tab's the tab's file "title" (set only when it lacks the name; a tab file "split": never set);
+  # each line is printed as iterm-name.py prints it and logged to $TERM_FAKE_DIR/names
+  local w d line
+  [ -f "$TERM_FAKE_DIR/no-namer" ] && return 3
+  fake_live "$1" "" || return 4
+  d=$(fake_tab "$1"); w=$(fake_get "$1" window); [ -n "$w" ] || w=w1
+  mkdir -p "$TERM_FAKE_DIR/wtitle"
+  if [ "$2" != - ]; then
+    if [ "$(cat "$TERM_FAKE_DIR/wtitle/$w" 2>/dev/null)" = "$2" ]; then line="WINDOW $1 same $2"
+    else printf '%s' "$2" > "$TERM_FAKE_DIR/wtitle/$w"; line="WINDOW $1 named $2"; fi
+    echo "$line"; echo "$line" >> "$TERM_FAKE_DIR/names"
+  fi
+  if [ "$3" != - ]; then
+    if [ -f "$d/split" ]; then line="TAB $1 split $3"
+    else case "$(cat "$d/title" 2>/dev/null)" in *"$3"*) line="TAB $1 same $3" ;; *) printf '%s' "$3" > "$d/title"; line="TAB $1 named $3" ;; esac; fi
+    echo "$line"; echo "$line" >> "$TERM_FAKE_DIR/names"
+  fi
+  return 0
+}
+be_name_later() { # <tty> <tab name> <seconds>: run at once here (logged to $TERM_FAKE_DIR/names-later)
+  echo "$1 $2 $3" >> "$TERM_FAKE_DIR/names-later"
+  be_name "$1" - "$2" >/dev/null
+}
+be_namer() { # <command> <place> <folders>: $TERM_FAKE_DIR/namer-answer is the answer (none: no answer); logged to $TERM_FAKE_DIR/namer
+  echo "$2 $3" >> "$TERM_FAKE_DIR/namer"
+  [ -f "$TERM_FAKE_DIR/namer-answer" ] || return 1
+  cat "$TERM_FAKE_DIR/namer-answer"
+}
+
 fake_window_live() { be_tabs | awk -v w="$1" '$3 == w { f = 1 } END { exit !f }'; }
 
 be_tabs() { # $TERM_FAKE_DIR/tabs-fail: the tabs cannot be read
