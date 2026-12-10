@@ -25,6 +25,10 @@ The close-signal hook SHALL mark a session only when the owner's answer is exact
 - **WHEN** the box of the answered tab holds an unsent draft
 - **THEN** autoclose keeps the tab and the draft is unchanged
 
+#### Scenario: A Codex tab
+- **WHEN** the hook ran in Codex's app-server with no tab and two Codex tabs in that folder show the turn's last reply
+- **THEN** autoclose keeps both and types nothing
+
 #### Scenario: The process holds another session
 - **WHEN** the process on that tty holds another session id
 - **THEN** autoclose keeps the tab and types nothing
