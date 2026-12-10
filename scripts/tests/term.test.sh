@@ -469,6 +469,20 @@ check "finished: close itself still refuses that draft" [ "$(rc_of ts close "$TT
 reset; new_tab --issue 12; issue 12 final; put ghost "a suggestion"
 check "finished: a suggestion is unsure:box too (only close probes)" untouched_by_finished unsure:box
 check "finished: close accepts it after its own probe" ts close "$TTY"
+# --probe: the suggestion of a finished tab reads closable (home#195); a draft keep:draft; other doubts untouched
+reset; new_tab --issue 12; issue 12 final; put ghost "a suggestion"
+check "finished --probe: a suggestion -> closable" [ "$(ts finished --probe | awk '{ print $4 }')" = closable ]
+check "finished --probe: one x and one backspace only" [ "$(keys | tr '\n' ' ')" = "type:x key:bs " ]
+check "finished --probe: then close works" ts close "$TTY"
+reset; new_tab --issue 12; issue 12 final; put box "unsent note"
+check "finished --probe: a draft -> keep:draft" [ "$(ts finished --probe | awk '{ print $4 }')" = keep:draft ]
+check "finished --probe: the draft is intact" [ "$(cat "$(tabdir "$TTY")/box")" = "unsent note" ]
+reset; new_tab --issue 12; issue 12 final; put box "keep me"; : > "$(tabdir "$TTY")/drop-typing"
+check "finished --probe: a probe that does not read back -> unsure:box" [ "$(ts finished --probe | awk '{ print $4 }')" = unsure:box ]
+reset; new_tab --issue 12; issue 12 -; put ghost "a suggestion"
+check "finished --probe: no final record -> keep:no-final, nothing typed" [ "$(ts finished --probe | awk '{ print $4 }') $(keys)" = "keep:no-final " ]
+reset; new_tab --issue 12; issue 12 final; put ghost "a suggestion"
+check "finished --probe --json: closable" [ "$(ts finished --json --probe | jq -r .verdict)" = closable ]
 reset; new_tab --issue 12; issue 12 final
 printf 'Heads up: something changed\n  0: Dismiss\n' > "$(tabdir "$TTY")/headsup"
 check "finished: a notice over an empty box -> closable" untouched_by_finished closable

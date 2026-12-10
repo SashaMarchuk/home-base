@@ -19,5 +19,5 @@ The list. One line each: what it does, then where it is written.
 - `voice-check`: after a voice interview, an agent with a fresh context reads the whole raw rollout in chunks and checks it against the transcript before any answer is matched. Orchestrate section 9.
 - `codex-equal`: Codex runs the owner's tasks the way Claude Code does, with the same rules, skills and hooks. Orchestrate section 9.
 - `caffeinate`: on a Mac, keep it awake while this session runs, only with `caffeinate -w <pid of this session>`. Orchestrate section 5.
-- `tab-check-models`: a finished-tab verdict of `unsure` goes to one subagent on the `haiku` alias, then once more on the `sonnet` alias. Orchestrate section 6.
+- `tab-check-models`: a finished-tab verdict of `unsure` goes to one subagent on the `haiku` alias, then once more on the `sonnet` alias; `finished --probe` and `term.sh probe` run in one subagent on the cheapest alias (`haiku`; on Codex its cheapest model). Orchestrate section 6.
 - `pr-until-green`: a task that carries its own pull request keeps it until every review comment is answered or fixed and every check passed, then finishes with its link. Orchestrate section 4, the worker brief.
