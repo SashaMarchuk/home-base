@@ -15,7 +15,7 @@ This follows the `handoff` idea (Matt Pocock): write only what the next session 
 Open it per rule 1: `scripts/home-log new --title "Restart <role> session «<tab title>»" --body "<the owner's words>" --start`. Its number is `<n>` below.
 
 ## 2. Collect (read only)
-- **This tab.** Run `scripts/term/term.sh survey --json`. The line with `"caller": true` gives the tty, the session id, the pid, the tab title, the resume line and the recorded issue. A line with `"registered": false` means the new session closes it with `--adopt`.
+- **This tab.** Run `scripts/term/term.sh survey --json`. The line with `"caller": true` gives the tty, the session id, the pid, the tab title, the resume line and the recorded issue. A line with `"registered": false` or `"adopted": true` (the owner's own tab) means the new session closes it with `--adopt`.
 - **Scheduled tasks.** Claude Code: `CronList`. For each job, write the cron expression, recurring or once, and the prompt verbatim. If CronList shortens a prompt, take it from your own `CronCreate` call. Codex has no scheduled tasks.
 - **Watches and loops.** Monitors, background shells and subagents, and `/loop` or wakeup prompts that this session started. For each one: what it watches, and the exact command or prompt that re-arms it.
 - **Peers.** Every live session that reaches this one by its address: a socket (`uds:/tmp/cc-socks/<pid>.sock`), or this tty named in its brief. Take them from `survey --json` and from the issues this session handed out. The address changes with the new process.
