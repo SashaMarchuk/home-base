@@ -995,6 +995,11 @@ reset launch.profile_flag=-p; on_open work "$S4"
 out=$(ts open "$W1"); OS=${out%% *}
 check "profile: a session file naming another id -> the line without a profile" [ "$(reg_resume)" = "cd '$W1' && claude --resume $OS" ]
 
+# freeze and Claude Code's background-work dialog at /exit: the owner's full stop ends crons with the session (home#213)
+reset "${FKEYS[@]}"; live ttyw1 801 "$W1" w7 "$S1"; printf 'scheduled task %s 7 * * * * %s watch\n' "$DOT" "$DOT" > "$(tabdir ttyw1)/exit-work"
+ts freeze --all --hard >/dev/null 2>&1
+check "freeze: a tab with a cron exits (Exit and stop tasks)" [ "$(outcome ttyw1) $(cat "$(tabdir ttyw1)/answered")" = "exited exit-stop" ]
+
 # ---------------------------------------------------------------- Codex tabs (the fake draws them with the same box)
 export CODEX_HOME="$T/codex"
 C1="0199aaaa-bbbb-7ccc-8ddd-eeeeffff0001"; C2="0199aaaa-bbbb-7ccc-8ddd-eeeeffff0002"
@@ -1017,6 +1022,27 @@ check "codex: its resume line is codex resume <id>" [ "$(printf '%s' "$out" | jq
 unmapped() { [ "$(sj "$1" | jq -r '.kind + " " + (.session_id // "none") + " " + (.resume // "none")')" = "codex none none" ]; }
 creset; codex_tab ttyx1 901; rm -f "$HOME_ROOT/.local/codex-threads/ttyx1"
 check "codex: no record -> no id" unmapped ttyx1
+# no record (Codex 0.175+ runs the session-start hook in an app-server with no tab): the one thread of that folder whose
+# title the tab shows gets a record, and only then (home#213)
+ctitle() { mkdir -p "$TERM_FAKE_DIR/codex-titles"; printf '%s' "$2" > "$TERM_FAKE_DIR/codex-titles/$1"; }
+cfoot() { printf '  gpt %s w1 %s %s\n' "$DOT" "$DOT" "$2" > "$(tabdir "$1")/body"; }
+norec() { creset; codex_tab ttyx1 901; rm -f "$HOME_ROOT/.local/codex-threads/ttyx1"; ctitle "$C1" "Fix the login page"; ctitle "$C2" "Write the release notes"; }
+norec; cfoot ttyx1 "Fix the login page"
+check "codex no record: the one thread whose title the tab shows -> its id" [ "$(sj ttyx1 | jq -r .session_id)" = "$C1" ]
+check "codex no record: the record is written for that tab" [ "$(jq -r '"\(.id) \(.pid)"' "$HOME_ROOT/.local/codex-threads/ttyx1")" = "$C1 901" ]
+norec; cfoot ttyx1 "Something else entirely"
+check "codex no record: no thread's title shown -> no id" unmapped ttyx1
+check "codex no record: no title shown -> no record" [ ! -f "$HOME_ROOT/.local/codex-threads/ttyx1" ]
+norec; threads "$C1|900|0|cli|$W1" "$C2|950|0|cli|$W1"; printf 'Fix the login page\nWrite the release notes\n' > "$(tabdir ttyx1)/body"
+check "codex no record: two threads' titles shown -> no id" unmapped ttyx1
+norec; cfoot ttyx1 "Fix the login page"; hand_tab ttyx3 904 "/opt/bin/codex" "$W1" w1 codex; cfoot ttyx3 "Fix the login page"
+check "codex no record: another Codex tab in that folder shows the title -> no id" unmapped ttyx1
+norec; cfoot ttyx1 "Fix the login page"; threads "$C1|900|1|cli|$W1"
+check "codex no record: an archived thread -> no id" unmapped ttyx1
+norec; cfoot ttyx1 "Fix the login page"; threads "$C1|900|0|cli|$W2"
+check "codex no record: the thread of another folder -> no id" unmapped ttyx1
+norec; cfoot ttyx1 "Fix"; ctitle "$C1" "Fix"
+check "codex no record: a title too short to prove anything -> no id" unmapped ttyx1
 creset; codex_tab ttyx1 901; codex_rec ttyx1 "$C1" 902 "$W1"
 check "codex: the record names a dead pid -> no id" unmapped ttyx1
 creset; codex_tab ttyx1 901; codex_rec ttyx1 "$C1" 902 "$W1"
