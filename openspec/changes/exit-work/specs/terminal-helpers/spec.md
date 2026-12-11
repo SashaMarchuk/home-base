@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: HOME-545 close answers only its own background-work dialog
-After typing `/exit`, `term.sh close` SHALL answer Claude Code's "Background work is running" dialog only by the number of the row labelled "Exit and stop tasks" when `--stop-tasks` was given or every listed item matches `term.close.pass_work` (default `^monitor · live updates for artifact`), and otherwise by the row labelled "Stay" (Esc when it has none), then exit 3 naming the items; it SHALL never pick "Move to background and exit", and SHALL exit 5 when the dialog stays open. A footer that counts "background tasks" SHALL let the dialog decide; a footer that counts "shells" SHALL still refuse before anything is typed. `term.sh freeze` SHALL pick "Exit and stop tasks".
+After typing `/exit`, `term.sh close` SHALL answer Claude Code's "Background work is running" dialog only by the number of the row labelled "Exit and stop tasks" when `--stop-tasks` was given or every listed item matches `term.close.pass_work` (default `^monitor · live updates for artifact`), and otherwise by the row labelled "Stay" (Esc when it has none), then exit 3 naming the items; it SHALL never pick "Move to background and exit", and SHALL exit 5 when the dialog stays open. A footer that counts "background tasks" SHALL let the dialog decide; a footer that counts "shells" SHALL still refuse before anything is typed. `term.sh freeze` SHALL answer it as close does without `--stop-tasks` and list a kept tab as `kept:background`.
 
 #### Scenario: A session holds a cron
 - **WHEN** close runs on a finished session that holds a scheduled task, without `--stop-tasks`

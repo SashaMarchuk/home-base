@@ -237,9 +237,9 @@ freeze_tab_hard() { # freeze_tab_hard <entry json>: run in a subshell; prints th
   # the identity once more, right before the exit: the session file must still name the recorded id
   [ "$(session_of_pid "$T_PID" | cut -d"$US" -f1)" = "$T_SID" ] || { echo "kept:changed"; return 3; }
   submit /exit
-  # background work Claude Code lists at /exit (crons, shells, monitors) stops with the session, as before that dialog
-  # existed: a freeze is the owner's full stop, and thaw re-arms the timers from the checkpoint
-  exit_work 1; case $? in 3) echo "kept:background"; return 3 ;; 5) echo "kept:dialog"; return 5 ;; esac
+  # background work Claude Code lists at /exit (crons, shells, monitors, subagents): "Stop" would lose it for good (a
+  # resume does not bring stopped crons back), so the tab is kept ("Stay") and listed; only term.close.pass_work passes
+  exit_work 0; case $? in 3) echo "kept:background"; return 3 ;; 5) echo "kept:dialog"; return 5 ;; esac
   wait_pid_gone "$T_PID" "$T_MATCH" "$EXIT_WAIT" || { echo "kept:linger"; return 5; }
   exit_shell
   echo exited

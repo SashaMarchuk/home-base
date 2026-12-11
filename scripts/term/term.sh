@@ -1267,6 +1267,19 @@ exit_row() { # exit_row <screen> <label> -> the number of the dialog's row with 
       if (t == l) { print n; exit } }'
 }
 
+all_pass() { # all_pass <items> <regex>: every item matches; an empty or invalid regex (grep exit 2) lets nothing pass
+  local i rc
+  [ -n "$2" ] || return 1
+  while IFS= read -r i; do
+    [ -n "$i" ] || continue
+    printf '%s\n' "$i" | grep -qE -- "$2" 2>/dev/null; rc=$?
+    [ $rc = 0 ] || return 1
+  done <<EOF
+$1
+EOF
+  return 0
+}
+
 exit_work() { # exit_work <stop 0|1>: after /exit, Claude Code may ask what to do with background work it would stop
   # ("Background work is running": scheduled tasks, shells, monitors). Only the dialog this /exit opened is answered,
   # by the number of its labelled row: "Exit and stop tasks" when --stop-tasks was given or every item matches
@@ -1284,7 +1297,7 @@ exit_work() { # exit_work <stop 0|1>: after /exit, Claude Code may ask what to d
   items=$(exit_work_items "$scr"); EXIT_WORK=$(printf '%s' "$items" | paste -sd ';' - | sed 's/;/; /g')
   pass=$(cfg term.close.pass_work '^monitor · live updates for artifact')
   row=""
-  if [ -n "$items" ] && { [ "$1" = 1 ] || { [ -n "$pass" ] && ! printf '%s\n' "$items" | grep -vqE -- "$pass"; }; }; then
+  if [ -n "$items" ] && { [ "$1" = 1 ] || all_pass "$items" "$pass"; }; then
     row=$(exit_row "$scr" "Exit and stop tasks")
   fi
   if [ -n "$row" ]; then

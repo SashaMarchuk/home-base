@@ -393,6 +393,9 @@ check "r8 an older footer (shells) -> refused before /exit" [ "$(rc_of ts close 
 check "r8 an older footer: nothing typed" [ -z "$(keys)" ]
 reset term.close.pass_work=; new_tab --issue 12; issue 12 final; ework "monitor $DOT live updates for artifact x"
 check "r8 an empty term.close.pass_work lets nothing pass" [ "$(rc_of ts close "$TTY")" = 3 ]
+reset 'term.close.pass_work=['; new_tab --issue 12; issue 12 final; ework "shell $DOT npm run dev"
+check "r8 an invalid term.close.pass_work lets nothing pass" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "r8 an invalid term.close.pass_work: Stay" [ "$(answered)" = exit-stay ]
 reset; new_tab --issue 12; issue 12 final; : > "$(tabdir "$TTY")/busy"
 check "r8 running turn -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
 check "r8 nothing typed on refusal" [ -z "$(keys)" ]
@@ -604,6 +607,9 @@ reset; printf '%s\n' terminal_helpers=off > "$HOME_ROOT/.local/config"
 check "finished: helpers off -> exit 3" [ "$(rc_of ts finished)" = 3 ]
 
 # ---------------------------------------------------------------- rule 9: park
+reset; new_tab --issue 21; printf 'scheduled task %s 7 * * * * %s watch\n' "$DOT" "$DOT" > "$(tabdir "$TTY")/exit-work"
+check "r9 park of a session with a cron -> exit 3 after its checkpoint (Stay; the session runs on)" [ "$(rc_of ts park "$TTY")" = 3 ]
+check "r9 park with a cron: Stay picked, the session alive" [ "$(cat "$(tabdir "$TTY")/answered") $(alive "$PID" && echo alive)" = "exit-stay alive" ]
 reset; new_tab --issue 21; dialog 1
 check "r9 park with an open question" ts park "$TTY"
 check "r9 home-log checkpoint called" grep -q "^checkpoint 21 --run-id $SID --park --question Header Is the login done now? --text Parked by term.sh. Input box: [a-z]*. Resume: cd .* --resume $SID" "$T/home-log.calls"

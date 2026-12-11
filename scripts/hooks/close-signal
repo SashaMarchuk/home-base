@@ -69,6 +69,7 @@ case "$EV" in
       ((.session_crons // [])[] | "scheduled task · " + (if type == "object" then ((.cron // .schedule // "") | tostring) + " · " + ((.prompt // .id // "") | tostring) else tostring end))' 2>/dev/null | tr -d '\r' | grep -v '^$')
     pass=$(cfg term.close.pass_work '^monitor · live updates for artifact')
     [ -n "$pass" ] || pass='^$'   # empty: nothing passes
+    printf 'x\n' | grep -qE -- "$pass" 2>/dev/null; [ $? = 2 ] && pass='^$'   # an invalid regex: nothing passes
     bg=$(printf '%s\n' "$items" | grep . | grep -vcE -- "$pass")
     if [ "${bg:-0}" != 0 ]; then
       log "turn ended with $bg background task(s) or cron(s): kept ($(printf '%s\n' "$items" | grep . | grep -vE -- "$pass" | cut -c1-50 | jq -Rsc 'split("\n") | map(select(. != ""))' 2>/dev/null))"

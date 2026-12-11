@@ -995,10 +995,15 @@ reset launch.profile_flag=-p; on_open work "$S4"
 out=$(ts open "$W1"); OS=${out%% *}
 check "profile: a session file naming another id -> the line without a profile" [ "$(reg_resume)" = "cd '$W1' && claude --resume $OS" ]
 
-# freeze and Claude Code's background-work dialog at /exit: the owner's full stop ends crons with the session (home#213)
+# freeze and Claude Code's background-work dialog at /exit: a stopped cron would be lost (a resume does not bring it
+# back), so the tab is kept with Stay; a passive artifact monitor alone passes (home#213)
 reset "${FKEYS[@]}"; live ttyw1 801 "$W1" w7 "$S1"; printf 'scheduled task %s 7 * * * * %s watch\n' "$DOT" "$DOT" > "$(tabdir ttyw1)/exit-work"
 ts freeze --all --hard >/dev/null 2>&1
-check "freeze: a tab with a cron exits (Exit and stop tasks)" [ "$(outcome ttyw1) $(cat "$(tabdir ttyw1)/answered")" = "exited exit-stop" ]
+check "freeze: a tab with a cron is kept (Stay)" [ "$(outcome ttyw1) $(cat "$(tabdir ttyw1)/answered")" = "kept:background exit-stay" ]
+check "freeze: that session runs on" alive 801
+reset "${FKEYS[@]}"; live ttyw1 801 "$W1" w7 "$S1"; printf 'monitor %s live updates for artifact x\n' "$DOT" > "$(tabdir ttyw1)/exit-work"
+ts freeze --all --hard >/dev/null 2>&1
+check "freeze: only a passive artifact monitor -> exited" [ "$(outcome ttyw1) $(cat "$(tabdir ttyw1)/answered")" = "exited exit-stop" ]
 
 # ---------------------------------------------------------------- Codex tabs (the fake draws them with the same box)
 export CODEX_HOME="$T/codex"
