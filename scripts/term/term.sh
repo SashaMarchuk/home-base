@@ -44,7 +44,9 @@
 #                                    -> moves registered tabs (--all: every live claude or codex tab, placed by its
 #                                       place tag, else its folder's group) into their group's window, and out of
 #                                       a window that also holds live sessions of another group or place ("-> new");
-#                                       prints MOVE, then MOVED or SKIP <tty>: <state> per tab; a tab that is busy,
+#                                       prints MOVE, then MOVED or SKIP <tty>: <state> per tab (a pane of a split tab
+#                                       moves alone; into a window whose layout is a grid it joins a grid tab with room,
+#                                       see "Layout" in sessions.sh); a tab that is busy,
 #                                       runs background work or holds text is never moved (exit 1 when one was
 #                                       skipped). Moving needs the mover: term.iterm_python in .local/config names a
 #                                       Python with the iterm2 module and iTerm2's Python API is on (iterm-move.py);
@@ -275,11 +277,14 @@ be_key() { # be_key <tty> <tab> cr|esc|bs
   [ "$(osa_session "$3" "$1" "$2")" = "TERM-SH-OK" ] || return 4
 }
 
-be_open() { # be_open <tab command> [<window id>|new|current|tmux:<session name>] -> "<tab id> <tty> <window id>"
+be_open() { # be_open <tab command> [<window id>|new|current|tmux:<session name>|split:<pane id>:v|h:<cells>] -> "<tab id> <tty> <window id>"
   # The tab is created with its command (see launch_command): nothing is typed into it. In the same script
   # the tab that was shown in that window and the tab, session and window that were in front are selected
   # again; the app is never activated. "tmux:<name>" starts a detached tmux session of that name instead
-  # (no window, no focus change); the name is free (see be_tmux_name).
+  # (no window, no focus change); the name is free (see be_tmux_name). "split:<pane id>:v|h:<cells>" opens the
+  # session as a new pane right of (v) or under (h) that pane, with its command too, while the pane's tab holds
+  # fewer than <cells> panes; the pane that was active in that tab is active again. A pane that is gone, or a tab
+  # that is full by then (another launch was faster), gets a new tab in that pane's window instead.
   local out p t w
   case "${2:-}" in
     tmux:*)
@@ -315,9 +320,53 @@ on run argv
         set hadFront to true
       end try
     end if
-    if (count of windows) = 0 or placeAt is "new" then
+    set splitAt to missing value
+    if placeAt starts with "split:" then
+      set AppleScript's text item delimiters to ":"
+      set parts to text items of placeAt
+      set AppleScript's text item delimiters to ""
+      set w to missing value
+      repeat with ww in windows
+        repeat with tt0 in tabs of ww
+          repeat with ss in sessions of tt0
+            if (id of ss) is (item 2 of parts) then
+              set w to window id (id of ww)
+              if (count of sessions of tt0) < ((item 4 of parts) as integer) then
+                set splitAt to ss
+                set splitT to tt0
+              end if
+            end if
+          end repeat
+        end repeat
+      end repeat
+      if w is missing value then set placeAt to "current"
+    end if
+    if splitAt is not missing value then
+      set shownT to current tab of w
+      set shownS to current session of splitT
+      if (item 3 of parts) is "v" then
+        tell splitAt to set s to (split vertically with default profile command launchCmd)
+      else
+        tell splitAt to set s to (split horizontally with default profile command launchCmd)
+      end if
+      try
+        tell shownS to select
+      end try
+      try
+        tell shownT to select
+      end try
+    else if (count of windows) = 0 or placeAt is "new" then
       set w to (create window with default profile command launchCmd)
       set s to current session of current tab of w
+    else if placeAt starts with "split:" then
+      set shownT to current tab of w
+      tell w
+        set t to (create tab with default profile command launchCmd)
+      end tell
+      set s to current session of t
+      try
+        tell shownT to select
+      end try
     else
       if placeAt is "current" then
         set w to current window
@@ -476,12 +525,18 @@ iterm_py() { # -> the Python with the iterm2 module that term.iterm_python names
   [ -n "$py" ] && [ -x "$py" ] || return 1
   printf '%s\n' "$py"
 }
-be_move() { # be_move <anchor tty|new> <tty> [first]: move a tab by the iTerm2 Python API (term.iterm_python); rc 3 = no mover
+be_move() { # be_move <anchor tty|new> <tty> [first|pane]: move a tab by the iTerm2 Python API (term.iterm_python); rc 3 = no mover
+  # pane: a tab split into panes is not refused: only the pane on <tty> moves (into a new tab of the anchor's window)
   local py
   py=$(iterm_py) || return 3
   case "$1$2" in tmux:*) return 3 ;; esac
   # bounded: a refused or hung API call never blocks the caller for long
-  perl -e 'alarm shift; exec @ARGV' "${TERM_SH_MOVE_WAIT:-30}" "$py" -I "$TERM_SH_DIR/iterm-move.py" "$1" "$2" ${3:+--first}
+  perl -e 'alarm shift; exec @ARGV' "${TERM_SH_MOVE_WAIT:-30}" "$py" -I "$TERM_SH_DIR/iterm-move.py" "$1" "$2" ${3:+"--$3"}
+}
+be_layout() { # be_layout plan|move|order ...: pane grids and tab order by the iTerm2 Python API (iterm-layout.py); rc 3 = no mover
+  local py
+  py=$(iterm_py) || return 3
+  perl -e 'alarm shift; exec @ARGV' "${TERM_SH_MOVE_WAIT:-30}" "$py" -I "$TERM_SH_DIR/iterm-layout.py" "$@"
 }
 be_name() { # be_name <tty> <window name|-> <tab name|->: set the titles by the iTerm2 Python API (iterm-name.py); rc 3 = no namer
   local py
@@ -497,6 +552,21 @@ be_name_later() { # be_name_later <tty> <tab name> <seconds>: a detached one-sho
 }
 be_namer() { # be_namer <command> <place> <its folders>: a short window name from the command term.name_window names
   perl -e 'alarm shift; exec @ARGV' "${TERM_SH_NAMER_WAIT:-20}" "$1" "$2" "$3" < /dev/null 2>/dev/null
+}
+be_fit_window() { # be_fit_window <window id>: the window fills the usable area of the main screen (a grid needs the room); rc 1 when not
+  local b
+  iterm_running || return 1
+  # the main screen's frame and visible frame (without the menu bar and the Dock), read through AppKit: no permission needed
+  b=$(osascript -l JavaScript -e 'ObjC.import("AppKit"); var s = $.NSScreen.screens.objectAtIndex(0), f = s.frame, v = s.visibleFrame;
+    [v.origin.x, f.size.height - v.origin.y - v.size.height, v.origin.x + v.size.width, f.size.height - v.origin.y].map(Math.round).join(" ")' 2>/dev/null) || return 1
+  printf '%s' "$b" | grep -Eq '^-?[0-9]+ -?[0-9]+ -?[0-9]+ -?[0-9]+$' || return 1
+  case "$1" in ""|*[!0-9]*) return 1 ;; esac
+  # shellcheck disable=SC2086 # four numbers
+  osascript - "$1" $b <<'OSA' >/dev/null 2>&1
+on run argv
+  tell application "iTerm2" to set bounds of (window id ((item 1 of argv) as integer)) to {(item 2 of argv) as integer, (item 3 of argv) as integer, (item 4 of argv) as integer, (item 5 of argv) as integer}
+end run
+OSA
 }
 be_front_window() { # -> id of the frontmost window
   iterm_running || return 1
@@ -1284,9 +1354,14 @@ entry_place() { # entry_place <session id> -> the window key of its registry ent
   printf '%s\n' "$g"
 }
 tag_entry() { # tag_entry <session id> <tty> <tab id>: tag the tab with its place so every home reads it; a failure is a note only
-  local p
-  p=$(entry_place "$1"); [ -n "$p" ] || return 0
-  be_tag "$2" "$3" "$p" || note "tab $2 not tagged with its place '$p'"
+  local p n=0
+  # a session with no place of its own (no groups, no role window) is tagged "general": a grid tab knows its panes by it
+  p=$(entry_place "$1"); [ -n "$p" ] || p=general
+  # a tab created a moment ago can be missing from iTerm2's list of sessions for some seconds: try again before a note
+  until be_tag "$2" "$3" "$p"; do
+    n=$((n + 1)); [ "$n" -ge 6 ] && { note "tab $2 not tagged with its place '$p'"; return 0; }
+    be_sleep "$POLL"
+  done
 }
 close_signal_settings() { # " --settings '<json>'": the close-signal hooks for a Claude Code tab in any folder; empty when off
   # A session started outside the home does not read the home's .claude/settings.json; these hooks reach it anyway.
@@ -1316,6 +1391,8 @@ EOF
   reg_set "$sid" '{tab: $tab, tty: $tty, window: (if $w == "" then null else $w end)}' --arg tab "$tab" --arg tty "$tty" --arg w "${win:-}" ||
     { echo "$sid $tty -"; die 3 "tab $tty opened but the registry could not be updated; close it by hand"; }
   tag_entry "$sid" "$tty" "$tab"
+  # a new window for a grid: the default window size leaves tiny panes, so it takes the screen
+  if [ "${4:-}" = new ] && [ -n "${win:-}" ] && grid_entry "$sid"; then be_fit_window "$win" || note "window $win keeps its size"; fi
   pid=$(find_pid "$tty" "$3" "$name") || {
     reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"
     die 5 "tab $tty opened but no process matching the launch appeared; marked closed"
@@ -1323,6 +1400,7 @@ EOF
   reg_set "$sid" '{pid: ($p | tonumber)}' --arg p "$pid" ||
     { echo "$sid $tty $pid"; die 3 "tab $tty (PID $pid) opened but the registry could not be updated"; }
   name_tab "$sid" "$tty" "$tab"
+  tmux_pane "$tab" >/dev/null || order_window "$tty"
   echo "$sid $tty $pid"
 }
 
@@ -1390,8 +1468,8 @@ EOF
   if [ "$tmux" = 1 ]; then   # a detached tmux session, named after the home and the issue; no window is placed
     win="tmux:$(be_tmux_name "$(tmux_base "$issue")")" || die 3 "no free tmux session name"
     place=""
-  elif [ -n "$place" ]; then
-    win=$(window_for_group "$place" "$(survey_json)")
+  else   # its place's window; a pane of its grid when the layout is a grid (see "Layout" in sessions.sh)
+    win=$(layout_target "$place" "$role" "$group" "$(survey_json)")
   fi
   out=""
   sid=$(be_uuid)
@@ -1412,7 +1490,7 @@ EOF
   record_profile "$sid" "${out##* }" "$role" "$dir"
   [ -n "$place" ] && [ "$win" = new ] && { cache_window "$place" "$(reg_read -r --arg s "$sid" '.[] | select(.session_id == $s) | .window // empty')" || note "window not cached"; }
   # term.role.<role>.first=on: the tab becomes the first tab of its window (needs the mover; else it stays last)
-  if [ "$(local_cfg "term.role.$role.first")" = on ] && [ "$tmux" = 0 ] && [ -n "$place" ]; then
+  if [ "$(local_cfg "term.role.$role.first")" = on ] && [ "$tmux" = 0 ] && [ -n "$place" ] && case "$win" in split:*) false ;; *) true ;; esac; then
     tty=$(printf '%s' "$out" | awk '{ print $2 }')
     be_move "$tty" "$tty" first >/dev/null 2>&1 || note "tab $tty stays last in its window (no mover: term.iterm_python)"
   fi
@@ -2028,7 +2106,7 @@ cmd_resume() {
   # a role with a window of its own comes back there
   rplace=$(role_window "$role")
   [ -z "$rplace" ] && [ -n "$rgroup" ] && group_known "$rgroup" && rplace=$rgroup
-  [ -n "$rplace" ] && rwin=$(window_for_group "$rplace" "$(survey_json)")
+  [ "$T_KIND" = codex ] || rwin=$(layout_target "$rplace" "$role" "$rgroup" "$(survey_json)")
   out=$(tmux_again "$sid") && rwin=$out
   reg_lock || die 3 "could not lock the registry"
   if [ "$role" = worker ] && [ "$(count_live_workers)" -ge "$(cfg term.max_workers 4)" ]; then

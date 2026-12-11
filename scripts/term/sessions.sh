@@ -48,6 +48,25 @@
 # opened counts by the place that home gave it, not by its folder (an orchestrator of another home stays in
 # the orchestrators' window). A tab without a tag counts by its folder's group.
 #
+# Layout: how the sessions of one place share its window (keys read from .local/config only; iTerm2 only: a tmux
+# pane, a headless run and a tab opened with --tmux are never placed). Open, resume, thaw and reopen place each new
+# session by it, and regroup each tab it moves.
+#   term.layout=grid:4x2              the default for every place: one tab holds a grid of panes, up to 4 across and
+#                                    2 rows, filled row by row; a full tab: the next tab in the same window. Up to 8
+#                                    sessions of a place are on one screen.
+#   term.layout=tabs                  one session per tab (each tab one pane)
+#   term.role.<role>.layout=...       the layout of every session of that role (worker, orchestrator); it wins over:
+#   term.group.<g>.layout=...         the layout of the sessions of group <g>
+# grid:<C>x<R>, C and R from 1 to 8. A grid tab is a tab whose every pane carries the tag of that place, as columns of
+# rows: a pane is added there only (never into a tab of another place, the owner's own panes or the calling session's
+# tab of another place), and a cell a closed pane left is filled first. The grid needs the mover (term.iterm_python,
+# iterm-layout.py); without it a session opens in a tab of its own. A place with no window of its own (no term.groups,
+# no role window) uses the current window and the place "general".
+# Order (term.order, .local/config only): open (default: launch order) | home-first (the sessions of this home first,
+# then the others) | tree (the order of the homes in home-tree.md: a home before the homes under it, as listed).
+# reopen and thaw launch their sessions in that order, so a grid fills in it; after each launch and regroup the tabs of
+# the window are sorted by it (a tab by the first of its panes; needs the mover).
+#
 # Session names: open, resume, thaw and reopen start a session with "--name <name>" (Claude Code shows it in
 # the prompt box, the /resume picker and the terminal title, so the tab title follows). The name is the
 # registry entry's "name" (open --name), else "Orchestrator · <home>" for an orchestrator (<home>: the repo name
@@ -281,6 +300,121 @@ role_window() { # role_window <role> -> the window name term.role.<role>.window 
   printf '%s\n' "$w"
 }
 
+# ------------------------------------------------------------------ layout and order
+
+layout_of() { # layout_of <role> <group> -> "tabs" or "grid <columns> <rows>" (see "Layout" above)
+  local v=""
+  case "$1" in worker|orchestrator) v=$(local_cfg "term.role.$1.layout") ;; esac
+  [ -n "$v" ] || [ -z "$2" ] || v=$(local_cfg "term.group.$2.layout")
+  [ -n "$v" ] || v=$(local_cfg term.layout grid:4x2)
+  case "$v" in
+    tabs) echo tabs ;;
+    grid:[1-8]x[1-8]) v=${v#grid:}; echo "grid ${v%x*} ${v#*x}" ;;
+    *) note "layout '$v' is not tabs or grid:<columns>x<rows> (1 to 8 each); tabs are used"; echo tabs ;;
+  esac
+}
+
+layout_target() { # layout_target <place> <role> <group> <survey --json rows> [<tty to skip>]
+  # -> where a session of that place opens: its window as window_for_group picks it ("new" or a window id), "current"
+  # without a place, or "split:<pane id>:v|h:<cells>" when the layout is a grid and a grid tab of the place in that
+  # window has a free cell (iterm-layout.py plan). A tab, not a pane, whenever the grid cannot be read (no mover).
+  local place=$1 win
+  if [ -n "$place" ]; then win=$(window_for_group "$place" "$4"); else win=current; place=general; fi
+  grid_cell "$place" "$2" "$3" "$win" "$4" "${5:-}" || echo "$win"
+}
+
+grid_cell() { # grid_cell <place> <role> <group> <window id|current> <survey --json rows> [<tty to skip>]
+  # -> "split:<pane id>:v|h:<cells>", the free cell of a grid tab of that place in that window; rc 1 when there is none
+  # (the layout is tabs, no such tab has room, the window is new or a tmux one, or the grid cannot be read)
+  local lay w ttys out c r rc
+  case "$4" in new|tmux:*|"") return 1 ;; esac
+  lay=$(layout_of "$2" "$3")
+  [ "$lay" = tabs ] && return 1
+  w=$4; [ "$w" = current ] && { w=$(be_front_window) || return 1; }
+  ttys=$(printf '%s\n' "$5" | jq -r --arg w "$w" 'select((.window // "" | tostring) == $w) | .tty' 2>/dev/null)
+  [ -n "$ttys" ] || return 1
+  read -r _ c r <<EOF
+$lay
+EOF
+  # shellcheck disable=SC2086 # one tty per word
+  out=$(be_layout plan "$1" "$c" "$r" $ttys ${6:+--skip "$6"} 2>/dev/null); rc=$?
+  # a tab created a moment ago can be missing from the API's view for some seconds: a "tab" answer is asked once more
+  if [ "$rc" = 0 ] && [ "$out" = tab ]; then
+    be_sleep "$POLL"
+    # shellcheck disable=SC2086
+    out=$(be_layout plan "$1" "$c" "$r" $ttys ${6:+--skip "$6"} 2>/dev/null); rc=$?
+  fi
+  case $rc in
+    0) ;;
+    3) note "no pane grid (term.iterm_python in .local/config, iTerm2 with its Python API on): a tab instead"; return 1 ;;
+    *) return 1 ;;
+  esac
+  case "$out" in
+    "split "*" v"|"split "*" h") set -- $out; echo "split:$2:$3:$((c * r))" ;;
+    *) return 1 ;;
+  esac
+}
+
+grid_entry() { # grid_entry <session id>: its registry entry's layout is a grid
+  local rg
+  [ -n "$1" ] || return 1
+  rg=$(reg_read -r --arg s "$1" '[.[] | select(.session_id == $s)] | last | "\(.role // "")\u001f\(.group // "")"') || return 1
+  case "$(layout_of "${rg%%"$US"*}" "${rg#*"$US"}" 2>/dev/null)" in grid*) return 0 ;; *) return 1 ;; esac
+}
+
+order_mode() { # -> open | home-first | tree (term.order; anything else: open, with a note)
+  local v; v=$(local_cfg term.order open)
+  case "$v" in open|home-first|tree) echo "$v" ;; *) note "term.order '$v' is not open, home-first or tree; open is used"; echo open ;; esac
+}
+
+tree_repos() { # the repos of home-tree.md in the order of its tree (its first fenced block), one per line
+  [ -f "$HOME_ROOT/home-tree.md" ] || return 0
+  awk '/^```/ { if (inb) exit; inb = 1; next } inb {
+      for (i = 1; i <= NF; i++) if ($i ~ /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/) { print $i; break } }' "$HOME_ROOT/home-tree.md"
+}
+
+order_repo() { # order_repo <cwd> <group> -> the repo of the home a session belongs to: the home.config in its folder
+  # (an orchestrator runs in its home), else its group's home, else this home
+  local r=""
+  [ -n "$1" ] && r=$(cfg_read_file "$1/home.config" repo 2>/dev/null)
+  [ -n "$r" ] || [ -z "$2" ] || r=$(group_repo "$2")
+  [ -n "$r" ] || r=$HOME_REPO
+  printf '%s\n' "$r"
+}
+
+order_key() { # order_key <mode> <repo> <tree repos> -> a whole number; smaller comes first
+  local i
+  case "$1" in
+    home-first) if [ "$2" = "$HOME_REPO" ]; then echo 0; else echo 1; fi ;;
+    tree) i=$(printf '%s\n' "$3" | awk -v r="$2" '$0 == r { print NR - 1; exit }'); echo "${i:-999}" ;;
+    *) echo 0 ;;
+  esac
+}
+
+with_order_keys() { # stdin: JSON lines with .cwd and .group -> the same lines with .okey, the session's order key
+  local mode tree l
+  mode=$(order_mode); tree=$(tree_repos)
+  while IFS= read -r l; do
+    [ -n "$l" ] || continue
+    if [ "$mode" = open ]; then printf '%s\n' "$l" | jq -c '. + {okey: 0}'; continue; fi
+    printf '%s\n' "$l" | jq -c --argjson k "$(order_key "$mode" "$(order_repo "$(printf '%s' "$l" | jq -r '.cwd // ""')" \
+      "$(printf '%s' "$l" | jq -r '.group // .folder_group // ""')")" "$tree")" '. + {okey: $k}'
+  done
+}
+
+order_window() { # order_window <tty>: sort the tabs of the window that holds it by order key (term.order); a note on failure
+  local rows w args
+  [ "$(order_mode)" = open ] && return 0
+  rows=$(survey_json)
+  w=$(printf '%s\n' "$rows" | jq -r --arg t "$1" 'select(.tty == $t) | .window // empty | tostring' | head -1)
+  case "$w" in ""|tmux:*) return 0 ;; esac
+  args=$(printf '%s\n' "$rows" | jq -c --arg w "$w" 'select((.window // "" | tostring) == $w and .kind != "shell")' | with_order_keys |
+    jq -r '"\(.tty)=\(.okey)"' | paste -sd' ' -)
+  [ -n "$args" ] || return 0
+  # shellcheck disable=SC2086 # one tty=key per word
+  be_layout order $args >/dev/null 2>&1 || note "the tabs of window $w were not sorted (term.order; needs term.iterm_python)"
+}
+
 # ------------------------------------------------------------------ window and tab names
 
 TITLES="$LOCAL_DIR/window-titles.json"
@@ -339,6 +473,7 @@ name_tab() { # name_tab <session id> <tty> <tab id>: after a launch, name the ta
   tmux_pane "$tab" >/dev/null && return 0   # a tmux pane has no window or tab title of its own
   p=$(entry_place "$sid"); [ -n "$p" ] && wn=$(place_title "$p")
   tn=$(session_name "$sid"); [ -n "$tn" ] || tn="-"
+  grid_entry "$sid" && tn="-"   # a grid tab holds several sessions: each pane shows its own name, the tab none
   [ "$wn$tn" = "--" ] && return 0
   if [ "$wait" = 0 ]; then
     be_name "$tty" "$wn" "$tn" >/dev/null; rc=$?
@@ -363,6 +498,7 @@ names_pass() { # names_pass <survey --json rows> [dry]: name every live tab this
     [ -n "$tty" ] || continue
     wn="-"; [ -n "$p" ] && [ "$one" = 1 ] && wn=$(place_title "$p")
     tn=$(session_name "$sid"); [ -n "$tn" ] || tn="-"
+    grid_entry "$sid" && tn="-"
     [ "$wn$tn" = "--" ] && continue
     if [ "$dry" = 1 ]; then echo "NAME $tty window '$wn' tab '$tn'"; continue; fi
     be_name "$tty" "$wn" "$tn"; r=$?

@@ -163,7 +163,7 @@ cmd_thaw() {
     thaw_reserve "$e" "$line"; rc=$?
     if [ "$rc" = 6 ]; then thaw_mark "$sid" queued:worker-cap; echo "QUEUED $sid: the worker cap is reached"; continue; fi
     [ "$rc" = 0 ] || { echo "SKIP $sid: the registry could not be written"; continue; }
-    win=$(window_for_group "$p" "$(survey_json)")
+    win=$(layout_target "$p" "$(printf '%s' "$e" | jq -r '.role // ""')" "$g" "$(survey_json)")
     out=$(tmux_again "$sid") && win=$out
     out=$( launch_tab "$sid" "$line" "$sid" "$win" "" "$(shq "$msg")" ) || {
       thaw_mark "$sid" failed:open; echo "FAILED $sid: the tab did not open"; continue; }
@@ -175,11 +175,12 @@ cmd_thaw() {
     reopened=$((reopened + 1))
     echo "REOPENED $sid $tty (group $g)"
   done <<EOF
-$(jq -c --argjson g "$groups" --argjson s "$sids" --argjson order "$(groups_list | jq -R . | jq -sc .)" '
-  [.entries[] | select(.session_id != null)
+$(jq -c --argjson g "$groups" --argjson s "$sids" '
+  .entries[] | select(.session_id != null)
    | select(($g | length) == 0 or (.group as $x | $g | index($x)))
-   | select(($s | length) == 0 or (.session_id as $x | any($s[]; . as $p | $x | startswith($p))))]
-  | sort_by((.group // "general") as $x | ($order | index($x)) // 999) | .[]' "$SNAP")
+   | select(($s | length) == 0 or (.session_id as $x | any($s[]; . as $p | $x | startswith($p))))' "$SNAP" |
+  with_order_keys | jq -sc --argjson order "$(groups_list | jq -R . | jq -sc .)" '
+  sort_by([.okey, ((.group // "general") as $x | ($order | index($x)) // 999)]) | .[]')
 EOF
   if [ "$dry" = 1 ]; then
     case "$SNAP" in *.dry.json) rm -f "${SNAP:?}" ;; esac

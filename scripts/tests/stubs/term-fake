@@ -14,6 +14,7 @@
 #   drop-typing  typed text is lost (a silently dropped write)
 #   sticky-dialog  Esc leaves the dialog open
 #   window  the window id of the tab (default w1)
+#   itab    the terminal tab the session is a pane of (default: its own; a pane opened by "split:" shares it)
 #   title   the tab title as the terminal shows it (survey --json "title")
 #   on-submit  a script run with the submitted line as $1 (stands in for the session acting on it)
 #   on-key     a script run with the key name (cr, esc, bs) as $1 after the key took effect
@@ -149,7 +150,7 @@ be_open() { # mirrors the real launch: the tab starts with "<shell> -lic '<wrapp
   # Fixtures: open-fail (the create fails), wrapper-holds-line (the shell's command line holds the launch line
   # and gets a higher pid), no-agent (only the shell starts), on-open (a script run with the tty, the pid and
   # the launch line once the session's process exists: stands in for the session writing its session file).
-  local n=1 tty pid cmd cwd d w=${2:-current} m=1 dec line front
+  local n=1 tty pid cmd cwd d w=${2:-current} m=1 dec line front itab="" ptty x cnt
   [ -f "$TERM_FAKE_DIR/open-fail" ] && return 1
   printf '%s\n' "$1" | grep -Eq "^/[A-Za-z0-9_./-]+ -lic 'eval \"\\\$\(printf %s ([0-9a-f][0-9a-f])+ \| /[A-Za-z0-9_./-]+ -e \"print pack\(q\(H\*\),<STDIN>\)\"\)\"; exec /[A-Za-z0-9_./-]+ -l'\$" || return 1
   dec=$(printf '%s\n' "$1" | sed -n 's/.*eval "\$(\(.*\))"; exec .*/\1/p')   # the wrapper's own decode pipeline, run as the tab's shell would
@@ -158,6 +159,16 @@ be_open() { # mirrors the real launch: the tab starts with "<shell> -lic '<wrapp
   while ! mkdir "$TERM_FAKE_DIR/tabs/ttyf$n" 2>/dev/null; do n=$((n + 1)); done
   tty=ttyf$n; d=$(fake_tab "$tty"); pid=$((60000 + n))
   case "$w" in
+    split:*)   # a pane right of or under that pane while its tab has fewer panes than the cells; else a tab beside it
+      ptty=$(fake_pane_tty "$(printf '%s' "$w" | cut -d: -f2)")
+      if [ -z "$ptty" ]; then w=$(cat "$TERM_FAKE_DIR/front-window" 2>/dev/null || echo w1)
+      else
+        x=$(fake_itab "$ptty"); cnt=$(fake_itab_ttys "$x" | grep -c .)
+        w=$(fake_get "$ptty" window); [ -n "$w" ] || w=w1
+        if [ "$cnt" -lt "$(printf '%s' "${2}" | cut -d: -f4)" ]; then
+          itab=$x; printf '%s %s %s\n' "$tty" "$ptty" "$(printf '%s' "$2" | cut -d: -f3)" >> "$TERM_FAKE_DIR/splits"
+        fi
+      fi ;;
     new) while grep -qx "w$m" "$TERM_FAKE_DIR/windows" 2>/dev/null || fake_window_live "w$m"; do m=$((m + 1)); done
          w=w$m; echo "$w" >> "$TERM_FAKE_DIR/windows" ;;
     current) w=$(cat "$TERM_FAKE_DIR/front-window" 2>/dev/null || echo w1) ;;
@@ -165,7 +176,7 @@ be_open() { # mirrors the real launch: the tab starts with "<shell> -lic '<wrapp
     *) fake_window_live "$w" || { rmdir "$d"; return 1; } ;;
   esac
   case "$w" in tmux:*) printf 'tmux:%%%s' "$n" > "$d/tab" ;; *) printf 'fake-%s' "$n" > "$d/tab" ;; esac
-  printf 'claude' > "$d/mode"; : > "$d/box"; printf '%s' "$w" > "$d/window"
+  printf 'claude' > "$d/mode"; : > "$d/box"; printf '%s' "$w" > "$d/window"; printf '%s' "${itab:-it-$tty}" > "$d/itab"
   front=$(cat "$TERM_FAKE_DIR/front-tab" 2>/dev/null)
   case "$w" in tmux:*) front=SKIP ;; esac
   [ "$front" = SKIP ] || { printf '%s' "$tty" > "$TERM_FAKE_DIR/front-tab"; printf '%s -> %s' "${front:-none}" "$tty" >> "$TERM_FAKE_DIR/focus"; }   # the new tab takes the focus
@@ -227,7 +238,11 @@ be_move() { # <anchor tty|new> <tty> [first]: $TERM_FAKE_DIR/no-mover: no mover 
   local w m=1
   [ -f "$TERM_FAKE_DIR/no-mover" ] && return 3
   fake_live "$2" "" || return 4
-  [ -f "$(fake_tab "$2")/split" ] && return 5   # a tab split into panes is never moved
+  # a tab split into panes is never moved whole; with "pane" only that pane moves, into a tab of its own
+  if [ -f "$(fake_tab "$2")/split" ] || [ "$(fake_itab_ttys "$(fake_itab "$2")" | grep -c .)" -gt 1 ]; then
+    [ "${3:-}" = pane ] || return 5
+    fake_put "$2" itab "it-$2-moved-$RANDOM"; rm -f "$(fake_tab "$2")/split"
+  fi
   if [ "$1" = new ]; then
     while grep -qx "w$m" "$TERM_FAKE_DIR/windows" 2>/dev/null || fake_window_live "w$m"; do m=$((m + 1)); done
     w=w$m; echo "$w" >> "$TERM_FAKE_DIR/windows"
@@ -236,7 +251,7 @@ be_move() { # <anchor tty|new> <tty> [first]: $TERM_FAKE_DIR/no-mover: no mover 
     w=$(fake_get "$1" window); [ -n "$w" ] || w=w1
   fi
   fake_put "$2" window "$w"
-  printf '%s %s %s\n' "$2" "$w" "${3:+first}" >> "$TERM_FAKE_DIR/moves"
+  printf '%s %s %s\n' "$2" "$w" "$([ "${3:-}" = first ] && echo first)" >> "$TERM_FAKE_DIR/moves"
   echo "MOVED $2 $w"
 }
 
@@ -254,7 +269,7 @@ be_name() { # <tty> <window name|-> <tab name|->: $TERM_FAKE_DIR/no-namer: no na
     echo "$line"; echo "$line" >> "$TERM_FAKE_DIR/names"
   fi
   if [ "$3" != - ]; then
-    if [ -f "$d/split" ]; then line="TAB $1 split $3"
+    if [ -f "$d/split" ] || [ "$(fake_itab_ttys "$(fake_itab "$1")" | grep -c .)" -gt 1 ]; then line="TAB $1 split $3"
     else case "$(cat "$d/title" 2>/dev/null)" in *"$3"*) line="TAB $1 same $3" ;; *) printf '%s' "$3" > "$d/title"; line="TAB $1 named $3" ;; esac; fi
     echo "$line"; echo "$line" >> "$TERM_FAKE_DIR/names"
   fi
@@ -270,6 +285,60 @@ be_namer() { # <command> <place> <folders>: $TERM_FAKE_DIR/namer-answer is the a
   cat "$TERM_FAKE_DIR/namer-answer"
 }
 
+fake_itab() { local x; x=$(fake_get "$1" itab); printf '%s\n' "${x:-it-$1}"; }   # the terminal tab of a session
+fake_itab_ttys() { # the live ttys that are panes of that terminal tab, in the order they opened
+  local d t
+  for d in "$TERM_FAKE_DIR"/tabs/*; do
+    [ -d "$d" ] || continue; t=${d##*/}
+    [ "$(fake_get "$t" mode)" = closed ] && continue
+    [ "$(fake_itab "$t")" = "$1" ] && printf '%s\n' "$t"
+  done | sort -V
+}
+fake_pane_tty() { # the live tty whose tab id is $1
+  local d t
+  for d in "$TERM_FAKE_DIR"/tabs/*; do
+    [ -d "$d" ] || continue; t=${d##*/}
+    [ "$(fake_get "$t" mode)" = closed ] && continue
+    [ "$(fake_get "$t" tab)" = "$1" ] && { echo "$t"; return 0; }
+  done
+  return 1
+}
+be_layout() { # plan|move|order, as iterm-layout.py; $TERM_FAKE_DIR/no-mover: no mover (rc 3); calls logged to $TERM_FAKE_DIR/layout
+  # plan: the terminal tabs of the first listed tty's window, in the order of their first pane; a tab whose every pane is
+  # tagged with the place (its file "place") and has fewer panes than the cells gets "split <its last pane> v" while it
+  # has fewer panes than the columns, else "... h"; none: "tab". The shape of the grid is not modelled.
+  local verb=$1 place c r skip="" t w x n last tabs args
+  [ -f "$TERM_FAKE_DIR/no-mover" ] && return 3
+  shift; printf '%s %s\n' "$verb" "$*" >> "$TERM_FAKE_DIR/layout"
+  case "$verb" in
+    plan)
+      place=$1 c=$2 r=$3; shift 3; args=""
+      while [ $# -gt 0 ]; do case "$1" in --skip) skip=$2; shift 2 ;; *) args="$args $1"; shift ;; esac; done
+      w=""; for t in $args; do fake_live "$t" "" && { w=$(fake_get "$t" window); [ -n "$w" ] || w=w1; break; }; done
+      [ -n "$w" ] || return 4
+      tabs=$(for t in $(be_tabs | awk -v w="$w" '$3 == w { print $2 }'); do fake_itab "$t"; done | awk '!s[$0]++')
+      for x in $tabs; do
+        n=0; last=""
+        for t in $(fake_itab_ttys "$x"); do
+          [ "$t" = "$skip" ] && { n=-1; break; }
+          [ "$(fake_get "$t" place)" = "$place" ] || { n=-1; break; }
+          n=$((n + 1)); last=$t
+        done
+        [ "$n" -gt 0 ] && [ "$n" -lt $((c * r)) ] || continue
+        if [ "$n" -lt "$c" ]; then echo "split $(fake_get "$last" tab) v"; else echo "split $(fake_get "$last" tab) h"; fi
+        return 0
+      done
+      echo tab ;;
+    move)
+      fake_live "$1" "" || return 4
+      t=$(fake_pane_tty "$2") || return 4
+      w=$(fake_get "$t" window); [ -n "$w" ] || w=w1
+      fake_put "$1" window "$w"; fake_put "$1" itab "$(fake_itab "$t")"; rm -f "$(fake_tab "$1")/split"
+      echo "MOVED $1" ;;
+    order) echo "ORDERED" ;;
+    *) return 2 ;;
+  esac
+}
 fake_window_live() { be_tabs | awk -v w="$1" '$3 == w { f = 1 } END { exit !f }'; }
 
 be_tabs() { # $TERM_FAKE_DIR/tabs-fail: the tabs cannot be read
@@ -306,6 +375,7 @@ be_pid_cwd() { cat "$TERM_FAKE_DIR/proc/$1/cwd" 2>/dev/null; }
 be_pid_env() { [ -f "$TERM_FAKE_DIR/proc/$1/env" ] || return 0; printf '%s %s\n' "$(cat "$TERM_FAKE_DIR/proc/$1/cmd")" "$(cat "$TERM_FAKE_DIR/proc/$1/env")"; }
 be_pid_ppid() { cat "$TERM_FAKE_DIR/proc/$1/ppid" 2>/dev/null; }
 be_self_pid() { cat "$TERM_FAKE_DIR/self-pid" 2>/dev/null || echo 0; }
+be_fit_window() { echo "$1" >> "$TERM_FAKE_DIR/fitted"; }   # logged only
 be_front_window() { cat "$TERM_FAKE_DIR/front-window" 2>/dev/null || echo w1; }
 be_kill() { echo "$1" >> "$TERM_FAKE_DIR/kills"; rm -rf "$TERM_FAKE_DIR/proc/$1"; }
 be_ps_tree() { # "<pid> <ppid> <command>" per fake process (ppid from its file "ppid", else 1)

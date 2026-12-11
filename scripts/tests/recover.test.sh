@@ -32,7 +32,7 @@ out_has() { grep -qxF -- "$1" "$T/out"; }
 
 config() {
   printf '%s\n' terminal_helpers=on term.max_workers=4 "term.sessions_dirs=$TERM_FAKE_DIR/profiles/*/sessions" \
-    launch.profile_flag=-p term.groups=g1,g2 "term.group.g1.cwd=$W1" "term.group.g2.cwd=$W2" "$@" > "$HOME_ROOT/.local/config"
+    launch.profile_flag=-p term.groups=g1,g2 "term.group.g1.cwd=$W1" "term.group.g2.cwd=$W2" term.layout=tabs "$@" > "$HOME_ROOT/.local/config"
 }
 reset() { rm -rf "$TERM_FAKE_DIR" "$REG" "$GH_STUB_DIR" "$HOME_ROOT/.local/windows.json"; mkdir -p "$TERM_FAKE_DIR" "$GH_STUB_DIR"; config "$@"; }
 tabdir() { echo "$TERM_FAKE_DIR/tabs/$1"; }
@@ -536,13 +536,15 @@ ts adopt ttyr1 ttyr2 >/dev/null 2>&1
 check "regroup --all with an unrecognised agent screen -> exit 1" [ "$(rc_of ts regroup --all)" = 1 ]
 check "regroup: that tab is skipped and stays" out_has "SKIP ttyr3: the screen is not recognised" && [ "$(cat "$(tabdir ttyr3)/window")" = w2 ]
 
-# a tab split into panes is never moved (the other panes were never checked)
+# a pane of a tab split into panes moves alone (the other panes were never checked and stay where they are)
 reset
 live ttyr1 801 "$W1" "$S1" w1; live ttyr2 802 "$W1" "$S2" w1; live ttyr3 803 "$W1" "$S3" w2
 ts adopt ttyr1 ttyr2 ttyr3 >/dev/null 2>&1
 : > "$(tabdir ttyr3)/split"
-check "regroup with a split tab -> exit 1" [ "$(rc_of ts regroup)" = 1 ]
-check "regroup: the split tab is skipped and stays" out_has "SKIP ttyr3: its tab is split into panes" && [ "$(cat "$(tabdir ttyr3)/window")" = w2 ]
+check "regroup with a pane of a split tab -> exit 0" [ "$(rc_of ts regroup)" = 0 ]
+check "regroup: only that pane moved, into its group's window" out_has "MOVED ttyr3"
+check "regroup: the pane is now a tab of w1" [ "$(cat "$(tabdir ttyr3)/window")" = w1 ]
+check "regroup: by a pane move" [ "$(cat "$TERM_FAKE_DIR/moves")" = "ttyr3 w1 " ]
 
 # an untagged Codex tab this home did not open moves by its folder's group too
 reset

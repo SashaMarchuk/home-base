@@ -364,7 +364,7 @@ EOF
     if [ "$rc" = 6 ]; then echo "QUEUED $sid: the worker cap is reached; it stays lost"; continue; fi
     if [ "$rc" = 7 ]; then echo "SKIP $sid: another run reopened, adopted or closed it meanwhile"; continue; fi
     [ "$rc" = 0 ] || { echo "SKIP $sid: the registry could not be written"; continue; }
-    win=$(window_for_group "$p" "$(survey_json)")
+    win=$(layout_target "$p" "$(printf '%s' "$e" | jq -r '.role // ""')" "$g" "$(survey_json)")
     out=$(tmux_again "$sid") && win=$out
     out=$( launch_tab "$sid" "$line" "$sid" "$win" "" "$(shq "$m")" ); rc=$?
     if [ "$rc" != 0 ]; then
@@ -385,7 +385,7 @@ EOF
     reopened=$((reopened + 1))
     echo "REOPENED $sid $(printf '%s' "$out" | awk '{ print $2 }') (group $g)"
   done <<EOF
-$(printf '%s' "$cands" | jq -sc --argjson order "$(groups_list | jq -R . | jq -sc .)" 'sort_by(.group as $x | ($order | index($x)) // 999) | .[]')
+$(printf '%s\n' "$cands" | with_order_keys | jq -sc --argjson order "$(groups_list | jq -R . | jq -sc .)" 'sort_by([.okey, (.group as $x | ($order | index($x)) // 999)]) | .[]')
 EOF
   return 0
 }
@@ -419,7 +419,7 @@ cmd_forget() { # forget <session id> [--reason TEXT]: a lost entry that must not
 # ------------------------------------------------------------------ regroup
 
 cmd_regroup() {
-  local dry=0 all=0 rows plan tty sid k from to also tab scr st anchor moved=0 skipped=0 anchors="" rc moving
+  local dry=0 all=0 rows plan tty sid k from to also tab scr st anchor moved=0 skipped=0 anchors="" rc moving role grp cell gwin
   while [ $# -gt 0 ]; do
     case "$1" in --dry-run) dry=1; shift ;; --all) all=1; shift ;; *) die 2 "usage: regroup [--all] [--dry-run]" ;; esac
   done
@@ -448,7 +448,8 @@ cmd_regroup() {
     | ([$all[] | select(.window == $win[$r.k] and .k != $r.k) | .k] | unique) as $others
     | (if ($others | length) > 0 then "new" else $win[.k] end) as $to
     | select(.window != $to)
-    | [.tty, (.session_id // "-"), .k, .window, $to, ($others | join(", ")), .tab, $win[.k]] | join("\u001f")')
+    | [.tty, (.session_id // "-"), .k, .window, $to, ($others | join(", ")), .tab, $win[.k], (.role // ""), (.group // .folder_group // "")]
+    | join("\u001f")')
   [ "$dry" = 1 ] || tag_own "$rows"
   if [ -z "$plan" ]; then
     if [ "$all" = 1 ]; then echo "every live tab is in its group's window"; else echo "every registered tab is in its group's window"; fi
@@ -456,7 +457,7 @@ cmd_regroup() {
     return 0
   fi
   if [ "$dry" = 1 ]; then
-    while IFS=$US read -r tty sid k from to also tab anchor; do
+    while IFS=$US read -r tty sid k from to also tab anchor _ _; do
       echo "MOVE $tty $sid group $k: window $from -> $to${also:+ (window $anchor also holds $also)}"
     done <<EOF
 $plan
@@ -464,7 +465,7 @@ EOF
     return 0
   fi
   moving=$(printf '%s\n' "$plan" | cut -d"$US" -f1 | paste -sd' ' -)
-  while IFS=$US read -r tty sid k from to also tab anchor; do
+  while IFS=$US read -r tty sid k from to also tab anchor role grp; do
     [ -n "$tty" ] || continue
     echo "MOVE $tty $sid group $k: window $from -> $to${also:+ (window $anchor also holds $also)}"
     # read the box first: a tab with a running turn, background work or text in the box is never moved (rule 10)
@@ -483,7 +484,15 @@ EOF
         | select(. as $y | ($m | split(" ") | index($y)) | not)' | head -1)
       [ -n "$anchor" ] || { echo "SKIP $tty: window $to has no tab left"; skipped=$((skipped + 1)); continue; }
     fi
-    be_move "$anchor" "$tty" >/dev/null; rc=$?
+    # a grid layout: the pane joins a grid tab of its place there when one has a free cell (only this pane moves)
+    gwin=$to   # a new window of this group already holds the first tab moved there: its grid may take this one
+    [ "$to" = new ] && [ "$anchor" != new ] && gwin=$(survey_json | jq -r --arg t "$anchor" 'select(.tty == $t) | .window // "new" | tostring' | head -1)
+    if [ "${gwin:-new}" != new ] && cell=$(grid_cell "$k" "$role" "$grp" "$gwin" "$(survey_json)" "$tty"); then
+      cell=${cell#split:}
+      be_layout move "$tty" "${cell%%:*}" "$(printf '%s' "$cell" | cut -d: -f2)" >/dev/null; rc=$?
+    else
+      be_move "$anchor" "$tty" pane >/dev/null; rc=$?
+    fi
     if [ "$rc" = 3 ] && [ "$moved" = 0 ]; then
       note "no tab mover (term.iterm_python in .local/config, iTerm2 with its Python API on); nothing was moved (move these tabs by hand)"
       return 3
@@ -498,8 +507,18 @@ EOF
 $plan
 EOF
   echo "$moved moved, $skipped skipped"
+  [ "$moved" = 0 ] || regroup_order
   names_pass "$(survey_json)" >/dev/null || note "some tabs or windows were not named (term.sh names shows which)"
   [ "$skipped" = 0 ]
+}
+
+regroup_order() { # after moves: sort the tabs of every window that holds a live tab of this home (term.order)
+  local t
+  [ "$(order_mode)" = open ] && return 0
+  for t in $(survey_json | jq -sr 'map(select(.registered and .kind != "shell" and ((.window // "") | tostring | startswith("tmux:") | not)))
+      | group_by(.window) | map(.[0].tty) | .[]'); do
+    order_window "$t"
+  done
 }
 
 # ------------------------------------------------------------------ names
