@@ -201,9 +201,53 @@ moved_line() { # moved_line <recorded resume line> <old id> <new id> -> that lin
 
 codex_resume_line() { printf 'cd %s && codex resume %s\n' "$(shq "${1:-.}")" "$2"; }   # codex_resume_line <cwd> <thread id>
 
+codex_record_write() { # codex_record_write <tty> <thread id> <pid> <cwd>: the record session-start writes when its hook has a tab
+  mkdir -p "$LOCAL_DIR/codex-threads" 2>/dev/null || return 1
+  ( umask 077; jq -n --arg id "$2" --argjson pid "$3" --arg cwd "$4" --argjson time "$(date +%s)" \
+      '{id: $id, pid: $pid, cwd: $cwd, time: $time}' > "$LOCAL_DIR/codex-threads/$1.new" ) 2>/dev/null &&
+    mv "$LOCAL_DIR/codex-threads/$1.new" "$LOCAL_DIR/codex-threads/$1" || { rm -f "$LOCAL_DIR/codex-threads/$1.new"; return 1; }
+}
+
+codex_title_shown() { # codex_title_shown <screen, spaces squeezed> <title>: Codex draws the thread's title in the tab's footer
+  local t
+  t=$(printf '%s' "$2" | tr -s ' \n' ' ' | sed 's/^ //; s/ $//' | cut -c1-40)
+  [ ${#t} -ge 4 ] || return 1   # a title this short proves nothing
+  printf '%s' "$1" | grep -qF -- "$t"
+}
+
+codex_find_record() { # codex_find_record <tty> <pid>: a Codex tab with no record (Codex 0.175 and later run the session-start
+  # hook in a background app-server with no tab, so it cannot write one). The record is written only for exactly one
+  # unarchived CLI thread in the process's folder whose title this tab shows, when no other Codex tab in that folder
+  # shows it; rc 1 otherwise (the tab stays listed only)
+  local cwd rows scr home id at arch src tcwd title hit="" n=0 p t o
+  home=${CODEX_HOME:-$HOME/.codex}
+  cwd=$(be_pid_cwd "$2"); [ -n "$cwd" ] || return 1
+  rows=$(be_codex_threads "$home") || return 1
+  scr=$(be_screen "$1" "" 2>/dev/null | tr -s ' \n' ' ') || return 1
+  while IFS=$US read -r id at arch src tcwd; do
+    [ "$arch" = 0 ] && [ "$src" = cli ] && [ "$tcwd" = "$cwd" ] && is_uuid "$id" || continue
+    title=$(be_codex_title "$home" "$id") && [ -n "$title" ] || continue
+    codex_title_shown "$scr" "$title" || continue
+    hit=$id; n=$((n + 1))
+  done <<EOF
+$rows
+EOF
+  [ "$n" = 1 ] || return 1
+  title=$(be_codex_title "$home" "$hit")
+  while read -r p t; do   # the same title on another Codex tab in that folder: not this tab's proof
+    [ "$t" != "$1" ] && [ "$p" != "$2" ] || continue
+    [ "$(be_pid_cwd "$p")" = "$cwd" ] || continue
+    o=$(be_screen "$t" "" 2>/dev/null | tr -s ' \n' ' ') || continue
+    codex_title_shown "$o" "$title" && return 1
+  done <<EOF
+$(be_codex_tabs)
+EOF
+  codex_record_write "$1" "$hit" "$2" "$cwd"
+}
+
 codex_thread() { # codex_thread <tty> <pid of the one codex process on it> -> "thread id US cwd"; rc 1 = no id, listed only
   local f="$LOCAL_DIR/codex-threads/$1" id rpid at cwd home r rows
-  [ -f "$f" ] || return 1
+  [ -f "$f" ] || codex_find_record "$1" "$2" || return 1
   IFS=$US read -r id rpid at cwd <<EOF
 $(jq -r '[(.id // ""), (.pid // "" | tostring), (.time // "" | tostring), (.cwd // "")] | join("\u001f")' "$f" 2>/dev/null)
 EOF

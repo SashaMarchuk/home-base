@@ -239,6 +239,22 @@ if sel close-signal; then
   fin_at 1; HOME_ROOT=$H prompt "Прочитав"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a final record older than the last prompt must not mark"
   fin_at "$(date +%s)"; HOME_ROOT=$H prompt "  Прочитав "; [ -f "$D/$S1.read" ] && ok || bad "close-signal: the typed read word (Codex) must mark"
   HOME_ROOT=$H stop '[{"id":"b1"}]'; [ ! -f "$D/$S1.read" ] && [ ! -f "$H/closer.calls" ] && ok || bad "close-signal: a turn with background work must use up the mark and start no closer"
+  # a passive artifact monitor does not keep the tab (term.close.pass_work); any other task or a cron does (home#213)
+  last_log() { tail -1 "$D/log.jsonl" | jq -r .result; }
+  MON='{"type":"monitor","description":"live updates for artifact https://claude.ai/artifact/x"}'
+  HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop "[$MON]"
+  case "$(last_log)" in "turn ended with"*) bad "close-signal: a passive artifact monitor must not keep the tab: $(last_log)" ;; *) ok ;; esac
+  HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop "[$MON,{\"type\":\"shell\",\"description\":\"npm run dev\"}]"
+  case "$(last_log)" in "turn ended with 1 background"*"shell · npm run dev"*) ok ;; *) bad "close-signal: a shell beside the monitor must keep the tab: $(last_log)" ;; esac
+  HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop '[{"type":"monitor","description":"tail the deploy log"}]'
+  case "$(last_log)" in "turn ended with 1 background"*) ok ;; *) bad "close-signal: another monitor must keep the tab: $(last_log)" ;; esac
+  HOME_ROOT=$H prompt "Прочитав"
+  jq -cn --arg s "$S1" --argjson m "$MON" '{hook_event_name: "Stop", session_id: $s, background_tasks: [$m], session_crons: [{id: "c1", cron: "7 * * * *", prompt: "watch"}]}' | HOME_ROOT=$H "$CS"
+  case "$(last_log)" in "turn ended with 1 background"*"scheduled task · 7 * * * * · watch"*) ok ;; *) bad "close-signal: a cron must keep the tab: $(last_log)" ;; esac
+  printf 'term.close.pass_work=[\n' >> "$H/home.config"; HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop "[$MON]"
+  case "$(last_log)" in "turn ended with 1 background"*) ok ;; *) bad "close-signal: an invalid pass_work must let nothing pass: $(last_log)" ;; esac
+  sed -i.bak '/^term.close.pass_work=/d' "$H/home.config"; rm -f "$H/home.config.bak"
+  sleep 1; rm -f "$H/closer.calls"   # the monitor case may have started a closer (when a session runs above the tests)
   HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop; sleep 1
   [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: Stop must use up the mark"
   grep -c . "$D/log.jsonl" >/dev/null && ok || bad "close-signal: decisions go to the log"

@@ -13,6 +13,9 @@
 #   linger  the process survives /exit pid  the process of the session
 #   drop-typing  typed text is lost (a silently dropped write)
 #   sticky-dialog  Esc leaves the dialog open
+#   exit-work  background work, one item a line: /exit then opens Claude Code's "Background work is running" dialog
+#           (exit-dialog marks it; 1 or Enter exits and stops it, 2 moves it to the background, 3 or Esc stays;
+#           the choice goes to "answered" as exit-stop, exit-background or exit-stay)
 #   window  the window id of the tab (default w1)
 #   itab    the terminal tab the session is a pane of (default: its own; a pane opened by "split:" shares it)
 #   title   the tab title as the terminal shows it (survey --json "title")
@@ -76,6 +79,10 @@ be_type() {
   printf 'type:%s\n' "$3" >> "$d/keys"
   [ -f "$d/drop-typing" ] && return 0
   [ "$mode" = codex ] && mode=claude
+  if [ "$mode" = claude ] && [ -f "$d/dialog" ] && [ -f "$d/exit-dialog" ]; then
+    case "$3" in 1|2|3) fake_exit_choice "$1" "$3" ;; esac
+    return 0
+  fi
   if [ "$mode" = claude ] && [ -f "$d/dialog" ]; then
     if [ -f "$d/freetext" ]; then fake_put "$1" answer "$(fake_get "$1" answer)$3"; return 0; fi
     case "$3" in
@@ -119,9 +126,10 @@ fake_key() { # the effect of one key on the tab
       else line=$(fake_get "$1" box); fake_put "$1" box "${line%?}"; fi ;;
     esc)
       if [ -f "$d/dialog" ] && [ -f "$d/sticky-dialog" ]; then :
-      elif [ -f "$d/dialog" ]; then rm -f "$d/dialog" "$d/freetext" "$d/answer"
+      elif [ -f "$d/dialog" ]; then rm -f "$d/dialog" "$d/freetext" "$d/answer" "$d/exit-dialog"
       else rm -f "$d/busy"; fi ;;
     cr)
+      if [ -f "$d/exit-dialog" ] && [ -f "$d/dialog" ]; then fake_exit_choice "$1" 1; return 0; fi
       if { [ "$mode" = claude ] || [ "$mode" = codex ]; } && [ -f "$d/dialog" ]; then
         if [ -f "$d/freetext" ]; then fake_get "$1" answer >> "$d/answered"; echo >> "$d/answered"
         else echo "option-1" >> "$d/answered"; fi
@@ -133,13 +141,29 @@ fake_key() { # the effect of one key on the tab
       printf '%s\n' "$line" >> "$d/sent"
       fake_put "$1" box ""; rm -f "$d/ghost"
       [ -f "$d/on-submit" ] && /bin/bash "$d/on-submit" "$line" >/dev/null 2>&1
-      if { [ "$mode" = claude ] && [ "$line" = /exit ]; } || { [ "$mode" = codex ] && [ "$line" = /quit ]; }; then
+      if [ "$mode" = claude ] && [ "$line" = /exit ] && [ -s "$d/exit-work" ]; then
+        { echo "Background work is running"; echo "  The following will stop when you exit:"; sed 's/^/  /' "$d/exit-work"
+          printf '  %s 1. Exit and stop tasks\n    2. Move to background and exit\n    3. Stay\n' "$PROMPT"
+          echo "  enter to confirm · esc to cancel"; } > "$d/dialog"
+        : > "$d/exit-dialog"
+      elif { [ "$mode" = claude ] && [ "$line" = /exit ]; } || { [ "$mode" = codex ] && [ "$line" = /quit ]; }; then
         fake_put "$1" mode shell
         pid=$(fake_get "$1" pid)
         [ -f "$d/linger" ] || rm -rf "$TERM_FAKE_DIR/proc/$pid"
       elif [ "$mode" = shell ] && [ "$line" = exit ]; then
         fake_put "$1" mode closed
       fi ;;
+  esac
+}
+
+fake_exit_choice() { # fake_exit_choice <tty> <1|2|3>: the answer to the background-work dialog
+  local d pid
+  d=$(fake_tab "$1"); pid=$(fake_get "$1" pid)
+  rm -f "$d/dialog" "$d/exit-dialog"
+  case "$2" in
+    1) echo exit-stop >> "$d/answered"; rm -f "$d/exit-work"; fake_put "$1" mode shell; [ -f "$d/linger" ] || rm -rf "$TERM_FAKE_DIR/proc/$pid" ;;
+    2) echo exit-background >> "$d/answered"; fake_put "$1" mode shell ;;
+    3) echo exit-stay >> "$d/answered" ;;
   esac
 }
 

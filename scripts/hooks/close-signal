@@ -7,7 +7,8 @@
 #   UserPromptSubmit (both): a prompt that is exactly the read word marks the same way; any other prompt
 #       (a cross-session message too) records its time in .local/close/<session>.prompt and drops the mark
 #   Stop (both): the turn ended with the mark and no background task or cron -> the mark is used up and
-#       a detached one-shot "term.sh autoclose" closes the tab with every check of close and the box probe
+#       a detached one-shot "term.sh autoclose" closes the tab with every check of close and the box probe.
+#       A task that matches term.close.pass_work (a passive artifact monitor) does not count: close stops it
 # What it decided goes to .local/close/log.jsonl. The session id comes from the hook's input only.
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -61,9 +62,17 @@ case "$EV" in
     [ -f "$D/$SID.read" ] || exit 0
     ra=$(head -1 "$D/$SID.read"); case "$ra" in ''|*[!0-9]*) ra=$NOW ;; esac
     rm -f "$D/$SID.read"   # one turn end per mark
-    bg=$(printf '%s' "$IN" | jq -r '((.background_tasks // []) | length) + ((.session_crons // []) | length)' 2>/dev/null)
+    # each task as Claude Code's exit dialog names it ("<kind> · <description>"); a cron is a "scheduled task".
+    # Items that match term.close.pass_work (a passive artifact monitor by default) do not keep the tab: close
+    # stops them with the session. Any other task or cron keeps it.
+    items=$(printf '%s' "$IN" | jq -r '((.background_tasks // [])[] | if type == "object" then (.type // .kind // "task") + " · " + ((.description // .name // .id // "") | tostring) else tostring end),
+      ((.session_crons // [])[] | "scheduled task · " + (if type == "object" then ((.cron // .schedule // "") | tostring) + " · " + ((.prompt // .id // "") | tostring) else tostring end))' 2>/dev/null | tr -d '\r' | grep -v '^$')
+    pass=$(cfg term.close.pass_work '^monitor · live updates for artifact')
+    [ -n "$pass" ] || pass='^$'   # empty: nothing passes
+    printf 'x\n' | grep -qE -- "$pass" 2>/dev/null; [ $? = 2 ] && pass='^$'   # an invalid regex: nothing passes
+    bg=$(printf '%s\n' "$items" | grep . | grep -vcE -- "$pass")
     if [ "${bg:-0}" != 0 ]; then
-      log "turn ended with $bg background task(s) or cron(s): kept ($(printf '%s' "$IN" | jq -c '[(.background_tasks // [])[], (.session_crons // [])[]] | map(if type == "object" then (.type // .kind // "task") + ":" + ((.description // .name // .id // "") | tostring | .[0:40]) else tostring end)' 2>/dev/null))"
+      log "turn ended with $bg background task(s) or cron(s): kept ($(printf '%s\n' "$items" | grep . | grep -vE -- "$pass" | cut -c1-50 | jq -Rsc 'split("\n") | map(select(. != ""))' 2>/dev/null))"
       exit 0
     fi
     # the tab: the nearest claude or codex process above this hook, and its tty

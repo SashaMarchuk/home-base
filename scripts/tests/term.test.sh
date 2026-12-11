@@ -363,6 +363,39 @@ check "r8 real draft -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
 check "r8 draft kept" [ "$(cat "$(tabdir "$TTY")/box")" = "unsent note" ]
 reset; new_tab --issue 12; issue 12 final; put status "2 shells"
 check "r8 background work -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+# /exit with background work: Claude Code lists it in a dialog; close answers only that dialog, by its labelled row (home#213)
+ework() { printf '%s\n' "$@" > "$(tabdir "$TTY")/exit-work"; }
+answered() { cat "$(tabdir "$TTY")/answered" 2>/dev/null; }
+reset; new_tab --issue 12; issue 12 final; ework "scheduled task $DOT 7,37 * * * * $DOT say hi"
+check "r8 a cron at /exit -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "r8 a cron: Stay picked, nothing stopped" [ "$(answered)" = exit-stay ]
+check "r8 a cron: the session runs on" alive "$PID"
+check "r8 a cron: the refusal names it" grep -q "scheduled task $DOT 7,37" "$T/err"
+check "r8 a cron: the registry entry stays open" [ "$(jq -r --arg s "$SID" '.[] | select(.session_id == $s) | .closed == null' "$REG")" = true ]
+reset; new_tab --issue 12; issue 12 final; ework "scheduled task $DOT 7,37 * * * * $DOT say hi"
+check "r8 a cron with --stop-tasks -> closed" ts close "$TTY" --stop-tasks
+check "r8 --stop-tasks: Exit and stop tasks picked" [ "$(answered)" = exit-stop ]
+check "r8 --stop-tasks: the process is gone, the tab closed" [ "$(mode)" = closed ]
+check "r8 --stop-tasks: never signalled" [ ! -f "$TERM_FAKE_DIR/kills" ]
+reset; new_tab --issue 12; issue 12 final; ework "monitor $DOT live updates for artifact https://claude.ai/artifact/x"; put status "2 background tasks"
+check "r8 only a passive artifact monitor (counted in the footer) -> closed" ts close "$TTY"
+check "r8 the monitor stopped with the session" [ "$(answered)" = exit-stop ]
+reset; new_tab --issue 12; issue 12 final; ework "monitor $DOT live updates for artifact x" "shell $DOT Run a sleep"; put status "3 background tasks"
+check "r8 a monitor and a shell -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "r8 a monitor and a shell: Stay" [ "$(answered)" = exit-stay ]
+reset; new_tab --issue 12; issue 12 final; ework "monitor $DOT live updates for artifact x" "shell $DOT Run 2. Stay here"
+check "r8 an item that reads like an option row is still an item -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "r8 an item that reads like an option row: Stay, the session runs" [ "$(answered)" = exit-stay ]
+reset term.close.pass_work='^scheduled task'; new_tab --issue 12; issue 12 final; ework "scheduled task $DOT 7 * * * * $DOT ping"
+check "r8 term.close.pass_work lets a configured item pass" ts close "$TTY"
+reset; new_tab --issue 12; issue 12 final; ework "monitor $DOT live updates for artifact x"; put status "2 shells"
+check "r8 an older footer (shells) -> refused before /exit" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "r8 an older footer: nothing typed" [ -z "$(keys)" ]
+reset term.close.pass_work=; new_tab --issue 12; issue 12 final; ework "monitor $DOT live updates for artifact x"
+check "r8 an empty term.close.pass_work lets nothing pass" [ "$(rc_of ts close "$TTY")" = 3 ]
+reset 'term.close.pass_work=['; new_tab --issue 12; issue 12 final; ework "shell $DOT npm run dev"
+check "r8 an invalid term.close.pass_work lets nothing pass" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "r8 an invalid term.close.pass_work: Stay" [ "$(answered)" = exit-stay ]
 reset; new_tab --issue 12; issue 12 final; : > "$(tabdir "$TTY")/busy"
 check "r8 running turn -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
 check "r8 nothing typed on refusal" [ -z "$(keys)" ]
@@ -574,6 +607,9 @@ reset; printf '%s\n' terminal_helpers=off > "$HOME_ROOT/.local/config"
 check "finished: helpers off -> exit 3" [ "$(rc_of ts finished)" = 3 ]
 
 # ---------------------------------------------------------------- rule 9: park
+reset; new_tab --issue 21; printf 'scheduled task %s 7 * * * * %s watch\n' "$DOT" "$DOT" > "$(tabdir "$TTY")/exit-work"
+check "r9 park of a session with a cron -> exit 3 after its checkpoint (Stay; the session runs on)" [ "$(rc_of ts park "$TTY")" = 3 ]
+check "r9 park with a cron: Stay picked, the session alive" [ "$(cat "$(tabdir "$TTY")/answered") $(alive "$PID" && echo alive)" = "exit-stay alive" ]
 reset; new_tab --issue 21; dialog 1
 check "r9 park with an open question" ts park "$TTY"
 check "r9 home-log checkpoint called" grep -q "^checkpoint 21 --run-id $SID --park --question Header Is the login done now? --text Parked by term.sh. Input box: [a-z]*. Resume: cd .* --resume $SID" "$T/home-log.calls"
@@ -889,9 +925,12 @@ check "r15 busy untouched" untouched 0
 reset; hand_tab ttyh1 701 "claude"; dialog 1
 check "r15 open dialog -> refused" [ "$(rc_of ts close ttyh1 --adopt)" = 3 ]
 check "r15 dialog untouched" untouched 0
-reset; hand_tab ttyh1 701 "claude"; put status "1 background task"
+reset; hand_tab ttyh1 701 "claude"; put status "2 shells"
 check "r15 background work -> refused" [ "$(rc_of ts close ttyh1 --adopt)" = 3 ]
 check "r15 background untouched" untouched 0
+reset; hand_tab ttyh1 701 "claude"; put status "1 background task"; ework "shell $DOT npm run dev"
+check "r15 background work listed at /exit -> refused" [ "$(rc_of ts close ttyh1 --adopt)" = 3 ]
+check "r15 listed work: Stay picked, the session runs on" [ "$(answered)" = exit-stay ]
 reset; hand_tab ttyh1 701 "claude"; put box "owner is typing"
 check "r15 real draft -> refused" [ "$(rc_of ts close ttyh1 --adopt)" = 3 ]
 check "r15 draft kept" [ "$(cat "$(tabdir "$TTY")/box")" = "owner is typing" ]

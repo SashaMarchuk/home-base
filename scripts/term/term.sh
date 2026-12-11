@@ -18,7 +18,10 @@
 #   term.sh send   <target> --cancel-dialog
 #   term.sh park   <target> [--issue N] [--adopt] [--timeout S]
 #   term.sh resume <session_id> [--message TEXT | --silent]
-#   term.sh close  <target> [--issue N] [--adopt] [--repo OWNER/REPO] [--timeout S]
+#   term.sh close  <target> [--issue N] [--adopt] [--repo OWNER/REPO] [--timeout S] [--stop-tasks]
+#                                    (Claude Code's "Background work is running" dialog at /exit: "Exit and stop
+#                                    tasks" only with --stop-tasks or when every item matches term.close.pass_work,
+#                                    else "Stay" and exit 3; "Move to background" is never picked)
 #   term.sh finished [--json] [--probe] -> "<tty> <session_id> <issue|-> <verdict>" per open tab of the registry;
 #                                       verdict: closable | keep:<reason> | unsure:<what could not be read>,
 #                                       from the checks of close; read only (no key, no write, nothing closed);
@@ -106,7 +109,8 @@
 #  8 close only on a finished session: the issue has a final home-log comment of this session's own run
 #    (the id it started with; any run's for the owner's own tab and for an orchestrator tab) and no owner label
 #    (checked on GitHub), no dialog, no running turn, no background work, a box the probe proves empty;
-#    it types /exit, verifies the PID is gone, exits the shell, and prints "CLOSED <id> <tty> box=<what it held>". A PID that lingers is reported, never killed.
+#    it types /exit (and answers only the background-work dialog that /exit opens, by its labelled row: HOME-545),
+#    verifies the PID is gone, exits the shell, and prints "CLOSED <id> <tty> box=<what it held>". A PID that lingers is reported, never killed.
 #    "exit" is typed only into a lone shell (one zsh, bash, ksh or sh beside login on the tty); when the
 #    session was gone before close ran, also only at an empty prompt, else close refuses. A tab whose
 #    launch is not over (no process recorded) is refused
@@ -752,6 +756,7 @@ has_dialog() { # a question or a notice with options; Codex draws its keys in lo
 has_headsup() { screen_tail "$1" 15 | grep -q '0: Dismiss'; }
 is_busy() { screen_tail "$1" 12 | grep -qi 'esc to interrupt'; }
 bg_count() { screen_tail "$1" 6 | grep -oE '[0-9]+ (shells?|background tasks?)' | head -1 | awk '{ print $1 + 0 }'; }
+bg_listed() { screen_tail "$1" 6 | grep -qE '[0-9]+ background tasks?'; }   # this Claude Code lists them at /exit
 
 box_raw() { # box_raw <screen> -> the input box's lines as drawn, prompt character removed; rc 1 when no box is drawn
   # Claude Code: the lines between the last two rules, the first one starting with the prompt; a draft taller
@@ -1248,10 +1253,74 @@ claude_on_tty() { # claude_on_tty <tty>: a claude process runs on that tty
   be_procs | awk -v t="$1" '$2 == t { n = split($3, p, "/"); if (p[n] == "claude") f = 1 } END { exit !f }'
 }
 
-exit_session() { # exit_session <exit word> <seconds>: type it, verify the PID is gone; never force; then its helpers (rule 18)
-  local helpers
+EXIT_WORK=""   # the items of the last "Background work is running" dialog exit_work met
+
+exit_work_items() { # exit_work_items <screen> -> the dialog's list of what stops with the session, one item a line
+  printf '%s\n' "$1" | awk '/The following will stop when you exit/ { on = 1; next }
+    on && /^[[:space:]]*([^[:alnum:][:space:]]+[[:space:]]*)?[0-9]+\.[[:space:]]/ { exit }
+    on { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); if ($0 != "") print }'
+}
+
+exit_row() { # exit_row <screen> <label> -> the number of the dialog's row with that label
+  printf '%s\n' "$1" | awk -v l="$2" '{ line = $0; if (!sub(/^[[:space:]]*([^[:alnum:][:space:]]+[[:space:]]*)?/, "", line)) next }
+    line ~ /^[0-9]+\.[[:space:]]/ { n = line; sub(/\..*/, "", n); t = line; sub(/^[0-9]+\.[[:space:]]+/, "", t); sub(/[[:space:]]+$/, "", t)
+      if (t == l) { print n; exit } }'
+}
+
+all_pass() { # all_pass <items> <regex>: every item matches; an empty or invalid regex (grep exit 2) lets nothing pass
+  local i rc
+  [ -n "$2" ] || return 1
+  while IFS= read -r i; do
+    [ -n "$i" ] || continue
+    printf '%s\n' "$i" | grep -qE -- "$2" 2>/dev/null; rc=$?
+    [ $rc = 0 ] || return 1
+  done <<EOF
+$1
+EOF
+  return 0
+}
+
+exit_work() { # exit_work <stop 0|1>: after /exit, Claude Code may ask what to do with background work it would stop
+  # ("Background work is running": scheduled tasks, shells, monitors). Only the dialog this /exit opened is answered,
+  # by the number of its labelled row: "Exit and stop tasks" when --stop-tasks was given or every item matches
+  # term.close.pass_work (a passive artifact monitor by default), else "Stay". "Move to background" is never picked.
+  # rc 0: no such dialog or the tasks are stopped; 3: kept (Stay), EXIT_WORK names the items; 5: the dialog stayed open
+  local end=$((SECONDS + 10)) scr items pass row
+  EXIT_WORK=""
+  while :; do
+    pid_alive_as "$T_PID" "$T_MATCH" || return 0
+    scr=$(be_screen "$T_TTY" "$T_TAB" 2>/dev/null) || return 0
+    printf '%s\n' "$scr" | grep -q 'Background work is running' && has_dialog "$scr" && break
+    [ $SECONDS -ge $end ] && return 0
+    be_sleep "$POLL"
+  done
+  items=$(exit_work_items "$scr"); EXIT_WORK=$(printf '%s' "$items" | paste -sd ';' - | sed 's/;/; /g')
+  pass=$(cfg term.close.pass_work '^monitor · live updates for artifact')
+  row=""
+  if [ -n "$items" ] && { [ "$1" = 1 ] || all_pass "$items" "$pass"; }; then
+    row=$(exit_row "$scr" "Exit and stop tasks")
+  fi
+  if [ -n "$row" ]; then
+    be_type "$T_TTY" "$T_TAB" "$row" || return 5
+    note "stopped with the session on $T_TTY: $EXIT_WORK"
+    return 0
+  fi
+  row=$(exit_row "$scr" "Stay")
+  if [ -n "$row" ]; then be_type "$T_TTY" "$T_TAB" "$row"; else be_key "$T_TTY" "$T_TAB" esc; fi
+  settle
+  has_dialog "$(be_screen "$T_TTY" "$T_TAB" 2>/dev/null)" && return 5
+  return 3
+}
+
+exit_session() { # exit_session <exit word> <seconds> [stop 0|1]: type it, verify the PID is gone; never force; then its helpers (rule 18)
+  local helpers rc=0
   helpers=$(session_helpers "$T_PID")
   submit "$1"
+  [ "$1" = /exit ] && { exit_work "${3:-0}" || rc=$?; }
+  case $rc in
+    3) die 3 "background work holds the session on $T_TTY: ${EXIT_WORK:-unknown}; it stays (Stay picked). --stop-tasks ends it with the session" ;;
+    5) die 5 "the background-work dialog on $T_TTY did not close; nothing more was typed" ;;
+  esac
   wait_pid_gone "$T_PID" "$T_MATCH" "$2" ||
     die 5 "PID $T_PID is still alive after '$1'; nothing was force-closed, the tab is left as it is"
   stop_helpers "$helpers"
@@ -1733,8 +1802,8 @@ not_caller() { # after resolve: refuse the session that runs this call (an orche
 }
 
 cmd_close() {
-  local target issue="" repo=$HOME_REPO timeout=$EXIT_WAIT scr n adopt=0 word box=none
-  [ $# -ge 1 ] || die 2 "usage: close <target> [--issue N] [--adopt] [--repo OWNER/REPO] [--timeout S]"
+  local target issue="" repo=$HOME_REPO timeout=$EXIT_WAIT scr n adopt=0 word box=none stop=0
+  [ $# -ge 1 ] || die 2 "usage: close <target> [--issue N] [--adopt] [--repo OWNER/REPO] [--timeout S] [--stop-tasks]"
   target=$1; shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1742,6 +1811,7 @@ cmd_close() {
       --adopt) adopt=1; shift ;;
       --repo) repo=${2:-}; shift 2 ;;
       --timeout) timeout=${2:-}; whole_number "$timeout" --timeout; shift 2 ;;
+      --stop-tasks) stop=1; shift ;;
       *) die 2 "close: unknown option '$1'" ;;
     esac
   done
@@ -1772,7 +1842,10 @@ cmd_close() {
     has_dialog "$scr" && die 3 "a question is open on $T_TTY; not closing"
     is_busy "$scr" && die 3 "a turn is running on $T_TTY; not closing"
     n=$(bg_count "$scr")
-    [ -n "$n" ] && [ "$n" -gt 0 ] && die 3 "$n background job(s) on $T_TTY; not closing"
+    # a Claude Code that counts "background tasks" lists them in a dialog at /exit, and exit_work decides there
+    if [ -n "$n" ] && [ "$n" -gt 0 ] && { [ "$word" != /exit ] || ! bg_listed "$scr"; }; then
+      die 3 "$n background job(s) on $T_TTY; not closing"
+    fi
     if [ "$word" != exit ]; then
       box_text "$scr" >/dev/null || die 3 "no input box on $T_TTY; not closing"
       close_with_draft >/dev/null
@@ -1781,7 +1854,7 @@ cmd_close() {
       box=$PROBE_BOX
     fi
     adopt_record
-    exit_session "$word" "$timeout"
+    exit_session "$word" "$timeout" "$stop"
   else   # the session ended before this call: what was typed or started in that tab since is unknown
     shell_idle "$T_TTY" "$(screen_now)" ||
       die 3 "the session on $T_TTY is gone, but its tab is not a lone shell at an empty prompt (another program runs there or text is typed); not closing"
@@ -1977,7 +2050,7 @@ cmd_autoclose() { # autoclose <session id> --tty T --pid P [--read-at S]: the on
       [ -n "$ct" ] && [ "${ct#* }" = "$p" ] && [ "${ct%% *}" != "$sid" ] && continue
       scr=$(be_screen "$t" "" 2>/dev/null | tr -s ' \n' ' ') || continue
       printf '%s' "$scr" | grep -qF -- "$(printf '%s' "$clast" | tr -s ' ' ' ')" || continue
-      printf '%s' "$scr" | grep -qF -- "$(printf '%s' "$ctitle" | tr -s ' ' ' ' | cut -c1-40)" || continue
+      codex_title_shown "$scr" "$ctitle" || continue
       cands="$cands$p $t
 "
     done <<EOF
@@ -1989,9 +2062,7 @@ EOF
 $cands
 EOF
     # the thread record session-start writes when it can (rule: a Codex tab is acted on only with one)
-    mkdir -p "$LOCAL_DIR/codex-threads"
-    ( umask 077; jq -n --arg id "$sid" --argjson pid "$pid" --arg cwd "$ccwd" --argjson time "$(date +%s)" \
-        '{id: $id, pid: $pid, cwd: $cwd, time: $time}' > "$LOCAL_DIR/codex-threads/$tty" ) || { ac_end "kept: no thread record could be written"; return 0; }
+    codex_record_write "$tty" "$sid" "$pid" "$ccwd" || { ac_end "kept: no thread record could be written"; return 0; }
   fi
   # the tab still runs the session that answered: the same process on the same tty, holding that session id
   [ "$(be_pid_tty "$pid" 2>/dev/null)" = "$tty" ] || { ac_end "kept: the session process left $tty"; return 0; }
