@@ -14,4 +14,4 @@ The owner wants to see his sessions at once: all orchestrators on one screen, an
 ## Impact
 - New `scripts/term/iterm-layout.py`; `iterm-move.py --pane`; `scripts/term/term.sh`, `sessions.sh`, `recover.sh`, `thaw.sh`; the fake backend and a stand-in `iterm2` module for tests; `layout.test.sh`; `templates/home.config`; the orchestrate skill.
 - The default changes what a home sees after the update: new sessions of a place open as panes of a 4x2 grid, not as tabs. `term.layout=tabs` in `.local/config` keeps the old behaviour.
-- Not covered: inside a grid, a single open takes the next free cell, so pane order follows launch order; only reopen and thaw (which launch in order) and tab sorting follow `term.order`.
+- Not covered: a pane whose session ended but whose shell stays open keeps its cell until the owner closes it. Inside a grid, a single open takes the next free cell, so pane order follows launch order; only reopen and thaw (which launch in order) and tab sorting follow `term.order`.

@@ -48,7 +48,7 @@ else
   app "{\"windows\":[{\"id\":\"w1\",\"tabs\":[$(one t1 "$(row "$(p a)" "$(p x Other)")"),$(one t2 "$(p b Other)")]}]}"
   check "plan: never a tab holding a pane of another place" [ "$(lay plan P 4 2 a)" = tab ]
   app "{\"windows\":[{\"id\":\"w1\",\"tabs\":[$(one t1 "$(row "$(p a)" "$SHP")")]}]}"
-  check "plan: never a tab holding an untagged pane (the owner's own shell)" [ "$(lay plan P 4 2 a)" = tab ]
+  check "plan: never a tab holding an untagged pane that is not a lone shell" [ "$(lay plan P 4 2 a)" = tab ]
   app "{\"windows\":[{\"id\":\"w1\",\"tabs\":[$(one t1 "$(col "$(row "$(p a)" "$(p b)")" "$(p c)")")]}]}"
   check "plan: never a tab of another shape (rows of columns)" [ "$(lay plan P 4 2 a)" = tab ]
   app "{\"windows\":[{\"id\":\"w1\",\"tabs\":[$(one t1 "$(col "$(p a)" "$(p b)")")]}]}"
@@ -224,6 +224,35 @@ printf w9 > "$(tabdir "$x")/window"; printf it-solo > "$(tabdir "$x")/itab"
 out=$(ts regroup 2>&1)
 check "regroup: a lone tab of the group joins its grid as a pane" [ "$(itab_of "$x")" = "$(itab_of "$g1")" ]
 check "regroup: by a pane move" grep -q "^move $x " "$TERM_FAKE_DIR/layout"
+
+# thaw: frozen sessions come back as panes of their place's grid, in the order of the homes tree
+hand_tab() { # hand_tab <tty> <pid> <cwd> <window>: a live Claude Code tab with its login shell
+  local d="$TERM_FAKE_DIR/tabs/$1"
+  mkdir -p "$d" "$TERM_FAKE_DIR/proc/$2" "$TERM_FAKE_DIR/proc/$(($2 + 5000))"
+  printf 'hand-%s' "$1" > "$d/tab"; printf claude > "$d/mode"; : > "$d/box"; printf '%s' "$2" > "$d/pid"; printf '%s' "$4" > "$d/window"
+  printf 'claude --model opus' > "$TERM_FAKE_DIR/proc/$2/cmd"; printf '%s' "$1" > "$TERM_FAKE_DIR/proc/$2/tty"; printf '%s' "$3" > "$TERM_FAKE_DIR/proc/$2/cwd"
+  printf -- -zsh > "$TERM_FAKE_DIR/proc/$(($2 + 5000))/cmd"; printf '%s' "$1" > "$TERM_FAKE_DIR/proc/$(($2 + 5000))/tty"
+  printf '%s' "$3" > "$TERM_FAKE_DIR/proc/$(($2 + 5000))/cwd"
+}
+sess_file() { # sess_file <pid> <session id> <cwd>
+  mkdir -p "$TERM_FAKE_DIR/profiles/work/sessions" "$TERM_FAKE_DIR/profiles/work/projects/p"
+  jq -n --argjson pid "$1" --arg sid "$2" --arg cwd "$3" '{pid: $pid, sessionId: $sid, cwd: $cwd, name: "n", status: "idle"}' \
+    > "$TERM_FAKE_DIR/profiles/work/sessions/$1.json"
+}
+TK="$W1/kidwork"; TT="$W1/topwork"; mkdir -p "$TK" "$TT"
+printf '%s\n' repo=test/kid > "$TK/home.config"; printf '%s\n' repo=test/home > "$TT/home.config"
+SK="abcdefab-cdef-4abc-8def-abcdefabcd11"; ST="abcdefab-cdef-4abc-8def-abcdefabcd12"
+reset "${GKEYS[@]}" term.order=tree term.freeze.hard_grace=1 launch.profile_flag=-p
+hand_tab ttyz1 811 "$TK" w5; sess_file 811 "$SK" "$TK"
+hand_tab ttyz2 812 "$TT" w6; sess_file 812 "$ST" "$TT"
+ts freeze --all --hard >/dev/null 2>&1
+: > "$TERM_FAKE_DIR/profiles/work/projects/p/$SK.jsonl"; : > "$TERM_FAKE_DIR/profiles/work/projects/p/$ST.jsonl"
+out=$(ts thaw latest 2>&1)
+check "thaw: both come back" [ "$(printf '%s\n' "$out" | grep -c '^REOPENED')" = 2 ]
+check "thaw: the home above first (tree order)" [ "$(printf '%s\n' "$out" | awk '/^REOPENED/ { print $2; exit }')" = "$ST" ]
+tk=$(printf '%s\n' "$out" | awk -v s="$SK" '$1 == "REOPENED" && $2 == s { print $3 }'); tt=$(printf '%s\n' "$out" | awk -v s="$ST" '$1 == "REOPENED" && $2 == s { print $3 }')
+check "thaw: as panes of one grid of their group" [ "$(itab_of "$tk")" = "$(itab_of "$tt")" ]
+check "thaw: the window's tabs are sorted once, at the end" [ "$(grep -c '^order ' "$TERM_FAKE_DIR/layout")" = 1 ]
 
 echo "layout: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

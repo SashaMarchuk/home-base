@@ -83,7 +83,7 @@ thaw_mark() { # thaw_mark <session id> <thaw outcome> [tty]
 }
 
 cmd_thaw() {
-  local id="" groups="[]" sids="[]" fromissue="" dry=0 live e sid tty line msg win out rc g p left reopened=0
+  local id="" groups="[]" sids="[]" fromissue="" dry=0 live e sid tty line msg win out rc g p left reopened=0 ORDER_AT_END=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --group) [ $# -ge 2 ] || die 2 "--group needs a name"; groups=$(printf '%s' "$groups" | jq -c --arg v "$2" '. + [$v]'); shift 2 ;;
@@ -188,6 +188,8 @@ EOF
   fi
   thaw_record
   freeze_unlock
+  # the sessions came back in order; each window's tabs are sorted once now, not after every launch
+  [ "$reopened" = 0 ] || regroup_order
   return 0
 }
 

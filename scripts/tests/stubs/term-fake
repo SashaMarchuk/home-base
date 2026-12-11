@@ -336,6 +336,7 @@ be_layout() { # plan|move|order, as iterm-layout.py; $TERM_FAKE_DIR/no-mover: no
       fake_put "$1" window "$w"; fake_put "$1" itab "$(fake_itab "$t")"; rm -f "$(fake_tab "$1")/split"
       echo "MOVED $1" ;;
     order) echo "ORDERED" ;;
+    untitle) echo "SAME $1" ;;
     *) return 2 ;;
   esac
 }

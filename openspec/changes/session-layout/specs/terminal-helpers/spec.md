@@ -12,10 +12,10 @@ Each session that `term.sh` opens, resumes, reopens or thaws in an iTerm2 window
 - **THEN** orchestrators share one grid tab and each worker has a tab of its own
 
 ### Requirement: HOME-541 Grid tabs
-A pane SHALL be added only to a tab in the place's window whose every pane carries the tag `user.home_place` of that place, and whose panes form columns of rows. Cells SHALL fill row by row: the first row up to C columns, then the next rows column by column. A cell that a closed pane left SHALL fill first. A tab with C×R panes SHALL be full, and the session SHALL open as a new tab in the same window. The pane SHALL start with its launch command, typing nothing, and the focus SHALL go back to where it was. A new window opened for a grid SHALL take the usable area of the main screen. Without the mover (`term.iterm_python`) the session SHALL open as a tab, with a note.
+A pane SHALL be added only to a tab in the place's window where at least one pane carries the tag `user.home_place` of that place, every other pane is an untagged pane that runs only a login shell (such as the owner's own idle shell), and the panes form columns of rows. Cells SHALL fill row by row: the first row up to C columns, then the next rows column by column. A cell that a closed pane left SHALL fill first. A tab with C×R panes SHALL be full, and the session SHALL open as a new tab in the same window. The pane SHALL start with its launch command, typing nothing, and the focus SHALL go back to where it was. A new window opened for a grid SHALL take the usable area of the main screen. Without the mover (`term.iterm_python`) the session SHALL open as a tab, with a note.
 
 #### Scenario: Another place's tab
-- **WHEN** a worker opens and the only tab with room in that window holds an orchestrator pane or the owner's own shell
+- **WHEN** a worker opens and the only tab with room in that window holds an orchestrator pane, or an untagged pane that runs a program
 - **THEN** the worker opens a new tab; no pane is added there
 
 #### Scenario: Reopen after a loss
@@ -30,7 +30,7 @@ A pane SHALL be added only to a tab in the place's window whose every pane carri
 - **THEN** they come back in the order of home-tree.md, and fill the orchestrators' grid in that order
 
 ### Requirement: HOME-543 Regroup and panes
-`regroup` SHALL move a pane out of a tab split into panes alone, and leave the other panes where they are. A pane or a tab that moves into a window of its place SHALL join a grid tab there with a free cell (the place's layout), else it SHALL become a tab there. Every other regroup rule SHALL stay: a busy tab, a tab with background work, text in its box, or a screen it cannot read SHALL never move.
+`regroup` SHALL move a pane out of a tab split into panes alone, and leave the other panes where they are. A pane or a tab that moves into a window of its place SHALL join a grid tab there with a free cell (the place's layout), else it SHALL become a tab there. When the session that left a cell is gone but its pane stays open as a shell, the pane keeps its cell. Every other regroup rule SHALL stay: a busy tab, a tab with background work, text in its box, or a screen it cannot read SHALL never move.
 
 #### Scenario: A worker inside the orchestrators' grid
 - **WHEN** regroup runs and a worker's pane sits in the orchestrators' grid tab

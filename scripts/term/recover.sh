@@ -297,7 +297,7 @@ reopen_message() { # reopen_message <entry json> -> the one message for the reop
 }
 
 cmd_reopen() {
-  local dry=0 msg="" lost=0 sids="[]" live e sid g p line m win out rc reopened=0 lsids cands why tty
+  local dry=0 msg="" lost=0 sids="[]" live e sid g p line m win out rc reopened=0 lsids cands why tty ORDER_AT_END=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --lost) lost=1; shift ;;
@@ -387,6 +387,8 @@ EOF
   done <<EOF
 $(printf '%s\n' "$cands" | with_order_keys | jq -sc --argjson order "$(groups_list | jq -R . | jq -sc .)" 'sort_by([.okey, (.group as $x | ($order | index($x)) // 999)]) | .[]')
 EOF
+  # the sessions came back in order; each window's tabs are sorted once now, not after every launch
+  [ "$reopened" = 0 ] || regroup_order
   return 0
 }
 
@@ -467,6 +469,8 @@ EOF
   moving=$(printf '%s\n' "$plan" | cut -d"$US" -f1 | paste -sd' ' -)
   while IFS=$US read -r tty sid k from to also tab anchor role grp; do
     [ -n "$tty" ] || continue
+    # a tab of another home has no role here: in the orchestrators' window it takes the orchestrators' layout
+    [ -n "$role" ] || [ "$k" != "$(role_window orchestrator)" ] || role=orchestrator
     echo "MOVE $tty $sid group $k: window $from -> $to${also:+ (window $anchor also holds $also)}"
     # read the box first: a tab with a running turn, background work or text in the box is never moved (rule 10)
     if ! scr=$(be_screen "$tty" "$tab"); then echo "SKIP $tty: the tab is gone"; skipped=$((skipped + 1)); continue; fi
@@ -512,7 +516,7 @@ EOF
   [ "$skipped" = 0 ]
 }
 
-regroup_order() { # after moves: sort the tabs of every window that holds a live tab of this home (term.order)
+regroup_order() { # after moves (regroup) or launches (reopen, thaw): sort the tabs of every window that holds a live tab of this home (term.order)
   local t
   [ "$(order_mode)" = open ] && return 0
   for t in $(survey_json | jq -sr 'map(select(.registered and .kind != "shell" and ((.window // "") | tostring | startswith("tmux:") | not)))

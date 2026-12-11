@@ -1400,7 +1400,10 @@ EOF
   reg_set "$sid" '{pid: ($p | tonumber)}' --arg p "$pid" ||
     { echo "$sid $tty $pid"; die 3 "tab $tty (PID $pid) opened but the registry could not be updated"; }
   name_tab "$sid" "$tty" "$tab"
-  tmux_pane "$tab" >/dev/null || order_window "$tty"
+  # a tab that just became a grid loses a title it got while it held one session: each pane shows its own name
+  case "${4:-}" in split:*) be_layout untitle "$tty" >/dev/null 2>&1 ;; esac
+  # reopen and thaw launch in order and sort each window once at the end (ORDER_AT_END=1)
+  tmux_pane "$tab" >/dev/null || [ "${ORDER_AT_END:-0}" = 1 ] || order_window "$tty"
   echo "$sid $tty $pid"
 }
 

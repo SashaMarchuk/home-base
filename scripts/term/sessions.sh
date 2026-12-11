@@ -57,9 +57,10 @@
 #   term.layout=tabs                  one session per tab (each tab one pane)
 #   term.role.<role>.layout=...       the layout of every session of that role (worker, orchestrator); it wins over:
 #   term.group.<g>.layout=...         the layout of the sessions of group <g>
-# grid:<C>x<R>, C and R from 1 to 8. A grid tab is a tab whose every pane carries the tag of that place, as columns of
-# rows: a pane is added there only (never into a tab of another place, the owner's own panes or the calling session's
-# tab of another place), and a cell a closed pane left is filled first. The grid needs the mover (term.iterm_python,
+# grid:<C>x<R>, C and R from 1 to 8. A grid tab is a tab whose panes carry the tag of that place (an untagged pane that
+# runs only a login shell, as the owner's own idle shell, is allowed), as columns of rows: a pane is added there only
+# (never into a tab of another place or one with an untagged pane that runs a program), and a cell a closed pane left
+# is filled first; a pane whose session ended but whose shell stays open keeps its cell. The grid needs the mover (term.iterm_python,
 # iterm-layout.py); without it a session opens in a tab of its own. A place with no window of its own (no term.groups,
 # no role window) uses the current window and the place "general".
 # Order (term.order, .local/config only): open (default: launch order) | home-first (the sessions of this home first,
