@@ -4,6 +4,11 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.15.0] - 2026-12-12
+
+### Added
+- The `restart` skill: restart an orchestrator in a fresh session with nothing lost. A short handoff, every cron re-created once, watches re-armed and peers told the new address; the new session then closes the old tab (HOME-548).
+
 ## [1.14.0] - 2026-12-12
 
 ### Added
