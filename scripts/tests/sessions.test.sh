@@ -315,7 +315,7 @@ ts resume "$s" --silent >/dev/null 2>&1
 check "tag: resume tags the reopened tab" grep -q " g1$" "$TERM_FAKE_DIR/tagged"
 reset "$RW"; printf 'w3' > "$TERM_FAKE_DIR/front-window"
 t=$(opened "$W1")
-check "tag: a tab with no place (no groups, no role window) is not tagged" [ ! -f "$(tabdir "$t")/place" ]
+check "tag: a tab with no place (no groups, no role window) is tagged general" [ "$(cat "$(tabdir "$t")/place")" = general ]
 
 # term.role.<role>.first=on: the orchestrator becomes the first tab of its group's window
 reset "${GKEYS[@]}" term.role.orchestrator.first=on

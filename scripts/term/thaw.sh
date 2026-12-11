@@ -83,7 +83,7 @@ thaw_mark() { # thaw_mark <session id> <thaw outcome> [tty]
 }
 
 cmd_thaw() {
-  local id="" groups="[]" sids="[]" fromissue="" dry=0 live e sid tty line msg win out rc g p left reopened=0
+  local id="" groups="[]" sids="[]" fromissue="" dry=0 live e sid tty line msg win out rc g p left reopened=0 ORDER_AT_END=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --group) [ $# -ge 2 ] || die 2 "--group needs a name"; groups=$(printf '%s' "$groups" | jq -c --arg v "$2" '. + [$v]'); shift 2 ;;
@@ -163,7 +163,7 @@ cmd_thaw() {
     thaw_reserve "$e" "$line"; rc=$?
     if [ "$rc" = 6 ]; then thaw_mark "$sid" queued:worker-cap; echo "QUEUED $sid: the worker cap is reached"; continue; fi
     [ "$rc" = 0 ] || { echo "SKIP $sid: the registry could not be written"; continue; }
-    win=$(window_for_group "$p" "$(survey_json)")
+    win=$(layout_target "$p" "$(printf '%s' "$e" | jq -r '.role // ""')" "$g" "$(survey_json)")
     out=$(tmux_again "$sid") && win=$out
     out=$( launch_tab "$sid" "$line" "$sid" "$win" "" "$(shq "$msg")" ) || {
       thaw_mark "$sid" failed:open; echo "FAILED $sid: the tab did not open"; continue; }
@@ -175,11 +175,12 @@ cmd_thaw() {
     reopened=$((reopened + 1))
     echo "REOPENED $sid $tty (group $g)"
   done <<EOF
-$(jq -c --argjson g "$groups" --argjson s "$sids" --argjson order "$(groups_list | jq -R . | jq -sc .)" '
-  [.entries[] | select(.session_id != null)
+$(jq -c --argjson g "$groups" --argjson s "$sids" '
+  .entries[] | select(.session_id != null)
    | select(($g | length) == 0 or (.group as $x | $g | index($x)))
-   | select(($s | length) == 0 or (.session_id as $x | any($s[]; . as $p | $x | startswith($p))))]
-  | sort_by((.group // "general") as $x | ($order | index($x)) // 999) | .[]' "$SNAP")
+   | select(($s | length) == 0 or (.session_id as $x | any($s[]; . as $p | $x | startswith($p))))' "$SNAP" |
+  with_order_keys | jq -sc --argjson order "$(groups_list | jq -R . | jq -sc .)" '
+  sort_by([.okey, ((.group // "general") as $x | ($order | index($x)) // 999)]) | .[]')
 EOF
   if [ "$dry" = 1 ]; then
     case "$SNAP" in *.dry.json) rm -f "${SNAP:?}" ;; esac
@@ -187,6 +188,8 @@ EOF
   fi
   thaw_record
   freeze_unlock
+  # the sessions came back in order; each window's tabs are sorted once now, not after every launch
+  [ "$reopened" = 0 ] || regroup_order
   return 0
 }
 
