@@ -498,9 +498,10 @@ end tell
 return out
 OSA
 }
-be_tag() { # be_tag <tty> <tab id> <place>: set the session variable user.home_place (nothing is typed); tmux panes are skipped
+be_tag() { # be_tag <tty> <tab id> <place> [layout]: set the session variables user.home_place and, given, user.home_layout
+  # (nothing is typed); tmux panes are skipped
   tmux_pane "$2" >/dev/null && return 0
-  [ "$(osascript - "/dev/$1" "$2" "$3" <<'OSA' 2>/dev/null
+  [ "$(osascript - "/dev/$1" "$2" "$3" "${4:-}" <<'OSA' 2>/dev/null
 on run argv
   tell application "iTerm2"
     repeat with w in windows
@@ -508,6 +509,7 @@ on run argv
         repeat with s in sessions of t
           if (tty of s) is (item 1 of argv) and (id of s) is (item 2 of argv) then
             tell s to set variable named "user.home_place" to (item 3 of argv)
+            if (item 4 of argv) is not "" then tell s to set variable named "user.home_layout" to (item 4 of argv)
             return "TERM-SH-OK"
           end if
         end repeat
@@ -1354,11 +1356,13 @@ entry_place() { # entry_place <session id> -> the window key of its registry ent
   printf '%s\n' "$g"
 }
 tag_entry() { # tag_entry <session id> <tty> <tab id>: tag the tab with its place so every home reads it; a failure is a note only
-  local p n=0
+  local p n=0 lk
   # a session with no place of its own (no groups, no role window) is tagged "general": a grid tab knows its panes by it
   p=$(entry_place "$1"); [ -n "$p" ] || p=general
+  # and with its layout, so a grid of another layout (a role's grid in a group's window) never takes its tab
+  lk=$(entry_layout "$1")
   # a tab created a moment ago can be missing from iTerm2's list of sessions for some seconds: try again before a note
-  until be_tag "$2" "$3" "$p"; do
+  until be_tag "$2" "$3" "$p" "$lk"; do
     n=$((n + 1)); [ "$n" -ge 6 ] && { note "tab $2 not tagged with its place '$p'"; return 0; }
     be_sleep "$POLL"
   done
@@ -1401,7 +1405,7 @@ EOF
     { echo "$sid $tty $pid"; die 3 "tab $tty (PID $pid) opened but the registry could not be updated"; }
   name_tab "$sid" "$tty" "$tab"
   # a tab that just became a grid loses a title it got while it held one session: each pane shows its own name
-  case "${4:-}" in split:*) be_layout untitle "$tty" >/dev/null 2>&1 ;; esac
+  case "${4:-}" in split:*) names_on && be_layout untitle "$tty" >/dev/null 2>&1 ;; esac
   # reopen and thaw launch in order and sort each window once at the end (ORDER_AT_END=1)
   tmux_pane "$tab" >/dev/null || [ "${ORDER_AT_END:-0}" = 1 ] || order_window "$tty"
   echo "$sid $tty $pid"

@@ -40,6 +40,13 @@ else
   check "plan: the second row goes on column by column" [ "$(lay plan P 4 2 a)" = "split b h" ]
   app "{\"windows\":[{\"id\":\"w1\",\"tabs\":[$(one t1 "$(row "$(col "$(p a)" "$(p e)")" "$(col "$(p b)" "$(p f)")" "$(p c)" "$(col "$(p d)" "$(p h)")")")]}]}"
   check "plan: a cell a closed pane left is filled first" [ "$(lay plan P 4 2 a)" = "split c h" ]
+  app "{\"windows\":[{\"id\":\"w1\",\"tabs\":[$(one t1 "$(row "$(col "$(p a)" "$(p e)")" "$(col "$(p b)" "$(p f)")" "$(col "$(p c)" "$(p g)")")")]}]}"
+  check "plan: a column whose panes all closed is not made again (iTerm2 would nest it): the next tab" [ "$(lay plan P 4 2 a)" = tab ]
+  lp() { printf '{"s":"%s","tty":"/dev/%s","place":"P","layout":"%s"}' "$1" "$1" "$2"; }
+  app "{\"windows\":[{\"id\":\"w1\",\"tabs\":[$(one t1 "$(lp a tabs)"),$(one t2 "$(lp b grid:4x2)"),$(one t3 "$(p c)")]}]}"
+  check "plan: a pane of the place that wants a tab of its own keeps its tab out of a grid" [ "$(lay plan P 4 2 a --layout grid:4x2)" = "split b v" ]
+  app "{\"windows\":[{\"id\":\"w1\",\"tabs\":[$(one t1 "$(lp a tabs)"),$(one t3 "$(p c)")]}]}"
+  check "plan: a pane tagged before layouts existed (no layout tag) still counts" [ "$(lay plan P 4 2 a --layout grid:4x2)" = "split c v" ]
   G8="$(row "$(col "$(p a)" "$(p e)")" "$(col "$(p b)" "$(p f)")" "$(col "$(p c)" "$(p g)")" "$(col "$(p d)" "$(p h)")")"
   app "{\"windows\":[{\"id\":\"w1\",\"tabs\":[$(one t1 "$G8")]}]}"
   check "plan: 8 panes in a 4x2 grid: the 9th session gets a tab" [ "$(lay plan P 4 2 a)" = tab ]
@@ -158,10 +165,25 @@ check "mixed: orchestrators share one grid tab" [ "$(itab_of "$o3")" = "$(itab_o
 check "mixed: a 3x1 grid takes 3, the 4th opens a tab" [ "$(itab_of "$o4")" != "$(itab_of "$o1")" ]
 check "mixed: workers each in a tab of their own" [ "$(itab_of "$w1")" != "$(itab_of "$w2")" ]
 check "mixed: workers never join the orchestrators' grid" [ "$(win_of "$w1")" != "$(win_of "$o1")" ]
+# a role's grid in a group's window (no role window) never takes a tab-only session's tab (Codex review)
+reset "${GKEYS[@]}" term.layout=tabs term.role.orchestrator.layout=grid:4x2
+w=$(opened "$W1"); o=$(opened "$W1" --role orchestrator); o2=$(opened "$W1" --role orchestrator)
+check "mixed: the worker's tab is tagged with its layout" [ "$(cat "$(tabdir "$w")/layout")" = tabs ]
+check "mixed: an orchestrator does not split the worker's tab" [ "$(itab_of "$o")" != "$(itab_of "$w")" ]
+check "mixed: the next orchestrator joins the orchestrators' grid" [ "$(itab_of "$o2")" = "$(itab_of "$o")" ]
 reset "${GKEYS[@]}" term.layout=grid:2x1 term.group.g2.layout=tabs
 a=$(opened "$W2"); b=$(opened "$W2"); c=$(opened "$W1"); d=$(opened "$W1")
 check "mixed: a group's own layout (tabs)" [ "$(itab_of "$a")" != "$(itab_of "$b")" ]
 check "mixed: the default for the other group (grid)" [ "$(itab_of "$c")" = "$(itab_of "$d")" ]
+
+# term.names=off: a grid tab's own title is never cleared (Codex review)
+reset "${GKEYS[@]}" term.names=off
+a=$(opened "$W1"); b=$(opened "$W1")
+check "names off: the second session is a pane" [ "$(itab_of "$b")" = "$(itab_of "$a")" ]
+check "names off: no title is cleared" not grep -q '^untitle ' "$TERM_FAKE_DIR/layout"
+reset "${GKEYS[@]}"
+a=$(opened "$W1"); b=$(opened "$W1")
+check "names on: a tab that became a grid loses its old title" grep -q "^untitle $b" "$TERM_FAKE_DIR/layout"
 
 # a bad value and no mover: tabs, the open still works
 reset "${GKEYS[@]}" term.layout=grid:9x9

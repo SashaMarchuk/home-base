@@ -228,9 +228,9 @@ be_tags() { # the tab's file "place" (the user.home_place tag); $TERM_FAKE_DIR/t
   done
 }
 
-be_tag() { # writes the tab's file "place"; logged to $TERM_FAKE_DIR/tagged
+be_tag() { # writes the tab's files "place" and (given) "layout"; logged to $TERM_FAKE_DIR/tagged
   fake_live "$1" "$2" || return 1
-  fake_put "$1" place "$3"; printf '%s %s\n' "$1" "$3" >> "$TERM_FAKE_DIR/tagged"
+  fake_put "$1" place "$3"; [ -z "${4:-}" ] || fake_put "$1" layout "$4"; printf '%s %s\n' "$1" "$3" >> "$TERM_FAKE_DIR/tagged"
 }
 
 be_move() { # <anchor tty|new> <tty> [first]: $TERM_FAKE_DIR/no-mover: no mover (rc 3); a tab file "split": rc 5; logged to $TERM_FAKE_DIR/moves
@@ -307,13 +307,13 @@ be_layout() { # plan|move|order, as iterm-layout.py; $TERM_FAKE_DIR/no-mover: no
   # plan: the terminal tabs of the first listed tty's window, in the order of their first pane; a tab whose every pane is
   # tagged with the place (its file "place") and has fewer panes than the cells gets "split <its last pane> v" while it
   # has fewer panes than the columns, else "... h"; none: "tab". The shape of the grid is not modelled.
-  local verb=$1 place c r skip="" t w x n last tabs args
+  local verb=$1 place c r skip="" want="" t w x n last tabs args l
   [ -f "$TERM_FAKE_DIR/no-mover" ] && return 3
   shift; printf '%s %s\n' "$verb" "$*" >> "$TERM_FAKE_DIR/layout"
   case "$verb" in
     plan)
       place=$1 c=$2 r=$3; shift 3; args=""
-      while [ $# -gt 0 ]; do case "$1" in --skip) skip=$2; shift 2 ;; *) args="$args $1"; shift ;; esac; done
+      while [ $# -gt 0 ]; do case "$1" in --skip) skip=$2; shift 2 ;; --layout) want=$2; shift 2 ;; *) args="$args $1"; shift ;; esac; done
       w=""; for t in $args; do fake_live "$t" "" && { w=$(fake_get "$t" window); [ -n "$w" ] || w=w1; break; }; done
       [ -n "$w" ] || return 4
       tabs=$(for t in $(be_tabs | awk -v w="$w" '$3 == w { print $2 }'); do fake_itab "$t"; done | awk '!s[$0]++')
@@ -322,6 +322,7 @@ be_layout() { # plan|move|order, as iterm-layout.py; $TERM_FAKE_DIR/no-mover: no
         for t in $(fake_itab_ttys "$x"); do
           [ "$t" = "$skip" ] && { n=-1; break; }
           [ "$(fake_get "$t" place)" = "$place" ] || { n=-1; break; }
+          l=$(fake_get "$t" layout); [ -z "$l" ] || [ -z "$want" ] || [ "$l" = "$want" ] || { n=-1; break; }
           n=$((n + 1)); last=$t
         done
         [ "$n" -gt 0 ] && [ "$n" -lt $((c * r)) ] || continue

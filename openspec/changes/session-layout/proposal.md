@@ -9,7 +9,7 @@ The owner wants to see his sessions at once: all orchestrators on one screen, an
 - New HOME-542: `term.order=open|home-first|tree` (default `open`). reopen and thaw launch in that order, and after each launch and regroup the window's tabs are sorted by it.
 - New HOME-543: regroup moves a single pane out of a tab split into panes; the other panes stay. A pane that comes into a window of its place joins a grid tab with a free cell there.
 - New HOME-544: a session with no place (no groups, no role window) is tagged `general`, so its grid can be found; a grid tab is never a tab of another place.
-- Changed: a grid pane gets no tab title (each pane shows its own session's name). Tagging retries for some seconds, because iTerm2 lists a tab created a moment ago only after a delay.
+- Changed: a grid pane gets no tab title (each pane shows its own session's name); with `term.names=off` no title is cleared either. Each pane is tagged with its layout (`user.home_layout`), so a grid never takes the tab of a session that wants a tab of its own. Tagging retries for some seconds, because iTerm2 lists a tab created a moment ago only after a delay.
 
 ## Impact
 - New `scripts/term/iterm-layout.py`; `iterm-move.py --pane`; `scripts/term/term.sh`, `sessions.sh`, `recover.sh`, `thaw.sh`; the fake backend and a stand-in `iterm2` module for tests; `layout.test.sh`; `templates/home.config`; the orchestrate skill.

@@ -3,7 +3,7 @@
 # term.sh runs it with the interpreter that term.iterm_python names (.local/config), as it runs iterm-move.py.
 # Nothing is typed into any tab; a moved pane keeps its process running.
 #
-#   iterm-layout.py plan <place> <cols> <rows> <tty>... [--skip <tty>]
+#   iterm-layout.py plan <place> <cols> <rows> <tty>... [--skip <tty>] [--layout <layout>]
 #     Where a new session of <place> goes in the window that holds the first listed tty that still has a tab:
 #     the first tab (in tab order) that is a grid of <place> with a free cell. A tab is a grid of <place> when every
 #     pane in it carries the tag user.home_place = <place> (an untagged pane that runs only a login shell, such as the
@@ -11,6 +11,10 @@
 #     column split into rows only). Cells fill row by row: the first row up to <cols> columns, then the second row
 #     column by column, up to <rows> rows. A cell left by a closed pane is filled first.
 #     --skip <tty>: the tab that holds this tty is never picked (a pane that is about to move).
+#     --layout <layout>: a pane whose tag user.home_layout is set to another layout (as "tabs" for a session that wants
+#     a tab of its own) keeps its tab out of the grid; a pane tagged before layouts existed (no such tag) does not.
+#     Cells are only added: a column whose panes all closed while the other columns keep their rows is not made again
+#     (iTerm2 would nest the split inside a column), so such a tab takes fewer sessions until it empties.
 #     -> "split <session id> v" (a new column right of that pane) | "split <session id> h" (a new row under it)
 #      | "tab" (no grid tab has room: a new tab in that window)
 #   iterm-layout.py move <tty> <session id> v|h
@@ -116,12 +120,19 @@ async def where(app):
 async def plan(app):
     global rc
     skip = None
+    want = None
     rest = list(args)
     if "--skip" in rest:
         i = rest.index("--skip")
         if i + 1 >= len(rest):
             usage()
         skip = dev(rest[i + 1])
+        del rest[i:i + 2]
+    if "--layout" in rest:
+        i = rest.index("--layout")
+        if i + 1 >= len(rest):
+            usage()
+        want = rest[i + 1]
         del rest[i:i + 2]
     if len(rest) < 4:
         usage()
@@ -146,7 +157,8 @@ async def plan(app):
         own, ok = 0, True
         for s in t.sessions:
             tag = await s.async_get_variable("user.home_place")
-            if tag == place:
+            lay = await s.async_get_variable("user.home_layout")
+            if tag == place and (want is None or lay in (None, "", want)):
                 own += 1
             elif not (tag in (None, "") and lone_shell(await s.async_get_variable("tty"))):
                 ok = False

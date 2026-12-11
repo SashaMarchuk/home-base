@@ -1,7 +1,7 @@
 # A stand-in for the iterm2 Python module, for scripts/tests/layout.test.sh only: no terminal is touched.
 # The app is read from the JSON file $ITERM2_FAKE:
 #   {"windows": [{"id": "w1", "tabs": [{"id": "t1", "root": <node>}]}]}
-#   <node>: {"s": "<session id>", "tty": "/dev/ttyN", "place": "<tag>"}  a pane
+#   <node>: {"s": "<session id>", "tty": "/dev/ttyN", "place": "<tag>", "layout": "<tag>"}  a pane
 #        |  {"v": true|false, "c": [<node>, ...]}                       a split: v true = side by side
 # Calls that change the app are appended, one JSON line each, to $ITERM2_FAKE_LOG.
 import asyncio
@@ -14,12 +14,15 @@ class Session:
         self.session_id = d["s"]
         self.tty = d.get("tty", "")
         self.place = d.get("place")
+        self.layout = d.get("layout")
 
     async def async_get_variable(self, name):
         if name == "tty":
             return self.tty
         if name == "user.home_place":
             return self.place
+        if name == "user.home_layout":
+            return self.layout
         return None
 
     async def async_move_to_new_tab(self, window=None, tab_index=None):

@@ -338,12 +338,12 @@ grid_cell() { # grid_cell <place> <role> <group> <window id|current> <survey --j
 $lay
 EOF
   # shellcheck disable=SC2086 # one tty per word
-  out=$(be_layout plan "$1" "$c" "$r" $ttys ${6:+--skip "$6"} 2>/dev/null); rc=$?
+  out=$(be_layout plan "$1" "$c" "$r" $ttys --layout "grid:${c}x$r" ${6:+--skip "$6"} 2>/dev/null); rc=$?
   # a tab created a moment ago can be missing from the API's view for some seconds: a "tab" answer is asked once more
   if [ "$rc" = 0 ] && [ "$out" = tab ]; then
     be_sleep "$POLL"
     # shellcheck disable=SC2086
-    out=$(be_layout plan "$1" "$c" "$r" $ttys ${6:+--skip "$6"} 2>/dev/null); rc=$?
+    out=$(be_layout plan "$1" "$c" "$r" $ttys --layout "grid:${c}x$r" ${6:+--skip "$6"} 2>/dev/null); rc=$?
   fi
   case $rc in
     0) ;;
@@ -356,11 +356,16 @@ EOF
   esac
 }
 
-grid_entry() { # grid_entry <session id>: its registry entry's layout is a grid
-  local rg
+entry_layout() { # entry_layout <session id> -> its registry entry's layout as a tag value: "tabs" or "grid:<C>x<R>"
+  local rg l
   [ -n "$1" ] || return 1
   rg=$(reg_read -r --arg s "$1" '[.[] | select(.session_id == $s)] | last | "\(.role // "")\u001f\(.group // "")"') || return 1
-  case "$(layout_of "${rg%%"$US"*}" "${rg#*"$US"}" 2>/dev/null)" in grid*) return 0 ;; *) return 1 ;; esac
+  l=$(layout_of "${rg%%"$US"*}" "${rg#*"$US"}" 2>/dev/null)
+  case "$l" in grid*) set -- $l; echo "grid:$2x$3" ;; *) echo tabs ;; esac
+}
+
+grid_entry() { # grid_entry <session id>: its registry entry's layout is a grid
+  case "$(entry_layout "$1")" in grid:*) return 0 ;; *) return 1 ;; esac
 }
 
 order_mode() { # -> open | home-first | tree (term.order; anything else: open, with a note)

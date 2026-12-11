@@ -12,11 +12,15 @@ Each session that `term.sh` opens, resumes, reopens or thaws in an iTerm2 window
 - **THEN** orchestrators share one grid tab and each worker has a tab of its own
 
 ### Requirement: HOME-541 Grid tabs
-A pane SHALL be added only to a tab in the place's window where at least one pane carries the tag `user.home_place` of that place, every other pane is an untagged pane that runs only a login shell (such as the owner's own idle shell), and the panes form columns of rows. Cells SHALL fill row by row: the first row up to C columns, then the next rows column by column. A cell that a closed pane left SHALL fill first. A tab with C×R panes SHALL be full, and the session SHALL open as a new tab in the same window. The pane SHALL start with its launch command, typing nothing, and the focus SHALL go back to where it was. A new window opened for a grid SHALL take the usable area of the main screen. Without the mover (`term.iterm_python`) the session SHALL open as a tab, with a note.
+A pane SHALL be added only to a tab in the place's window where at least one pane carries the tag `user.home_place` of that place, every other pane is an untagged pane that runs only a login shell (such as the owner's own idle shell), no pane carries a `user.home_layout` tag of another layout (each launch tags its pane with its layout, `tabs` or `grid:<C>x<R>`), and the panes form columns of rows. Cells SHALL fill row by row: the first row up to C columns, then the next rows column by column. A cell that a closed pane left SHALL fill first; a column whose panes all closed while the other columns keep more than one row SHALL NOT be made again (iTerm2 would nest the split), so that tab takes fewer sessions. A tab with C×R panes SHALL be full, and the session SHALL open as a new tab in the same window. The pane SHALL start with its launch command, typing nothing, and the focus SHALL go back to where it was. A new window opened for a grid SHALL take the usable area of the main screen. Without the mover (`term.iterm_python`) the session SHALL open as a tab, with a note.
 
 #### Scenario: Another place's tab
 - **WHEN** a worker opens and the only tab with room in that window holds an orchestrator pane, or an untagged pane that runs a program
 - **THEN** the worker opens a new tab; no pane is added there
+
+#### Scenario: A role's grid in a group's window
+- **WHEN** `term.layout=tabs`, `term.role.orchestrator.layout=grid:4x2`, no role window, and a worker then an orchestrator open in one group's window
+- **THEN** the orchestrator opens a tab of its own; the worker's tab stays a single pane
 
 #### Scenario: Reopen after a loss
 - **WHEN** a pane of a grid is lost and `term.sh reopen --lost` runs
