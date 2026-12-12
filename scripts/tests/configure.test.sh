@@ -40,7 +40,7 @@ BASE_BLOCK=$(sed -n '1,/BUFFER 4\/4/p' "$R/CLAUDE.md")
 # a fresh clone of the base: base-only paths committed, origin is the base
 mkdir -p "$R/openspec"; echo spec > "$R/openspec/a.md"; echo readme > "$R/README.md"
 git -C "$R" add -A && git -C "$R" commit -qm clone --no-verify
-git -C "$R" remote add origin https://github.com/example-org/home-base.git
+git -C "$R" remote add origin https://github.com/example-org/open-home.git
 mkdir -p "$R/.local"
 printf 'lang.owner=fr\nterminal_helpers=on\n' > "$R/.local/config"   # an override that must be kept
 
@@ -59,7 +59,7 @@ lang.owner=en
 tracker.board=taskwall
 tracker.board_write=read-only
 labels.needs_owner=needs-owner
-base.url=https://github.com/example-org/home-base.git
+base.url=https://github.com/example-org/open-home.git
 homes.cellar.repo=example-org/cellar-home
 homes.cellar.path=~/homes/cellar-home
 homes.cellar.role=child
@@ -133,7 +133,7 @@ check "gitignore .local/" grep -qx '.local/' "$R/.gitignore"
 check "accounts row" grep -qx '| orchard | the co-op workspace | the workspace CLI'"'"'s own config |' "$R/wiki/howto/accounts.md"
 check "hooksPath set" [ "$(git -C "$R" config --local core.hooksPath)" = .githooks ]
 check "base remote push disabled" [ "$(git -C "$R" remote get-url --push base)" = DISABLED ]
-check "origin renamed to base" [ "$(git -C "$R" remote get-url base)" = https://github.com/example-org/home-base.git ]
+check "origin renamed to base" [ "$(git -C "$R" remote get-url base)" = https://github.com/example-org/open-home.git ]
 check "origin is the home repo" [ "$(git -C "$R" remote get-url origin)" = https://github.com/example-org/orchard-home.git ]
 check "origin push is the home repo" [ "$(git -C "$R" remote get-url --push origin)" = https://github.com/example-org/orchard-home.git ]
 check "repoint reported" grep -q 'configure: origin now points to example-org/orchard-home' <<<"$out"
@@ -264,7 +264,7 @@ check "labels ok reported" grep -q '^labels: ok (example-org/orchard-home)' <<<"
 check "no origin: origin added" [ "$(git -C "$R4" remote get-url origin)" = https://github.com/example-org/orchard-home.git ]
 
 # origin is the base and a base remote already exists: origin is re-pointed
-git -C "$R4" remote set-url origin https://github.com/example-org/home-base.git
+git -C "$R4" remote set-url origin https://github.com/example-org/open-home.git
 git -C "$R4" config remote.origin.pushurl DISABLED
 "$R4/scripts/configure" --answers "$A" >/dev/null 2>&1; rc=$?
 check "base present: exit 0" [ "$rc" = 0 ]
@@ -273,7 +273,7 @@ check "base present: origin push re-pointed" [ "$(git -C "$R4" remote get-url --
 check "base present: base push disabled" [ "$(git -C "$R4" remote get-url --push base)" = DISABLED ]
 
 # 9. configuring the base itself is refused
-sed 's#^repo=.*#repo=example-org/home-base#' "$A" > "$W/answers.base"
+sed 's#^repo=.*#repo=example-org/open-home#' "$A" > "$W/answers.base"
 out=$("$R4/scripts/configure" --answers "$W/answers.base" 2>&1); rc=$?
 check "base itself refused (exit 2)" [ "$rc" = 2 ]
 check "base itself named" grep -q 'this is the base itself' <<<"$out"
@@ -284,7 +284,7 @@ cp -R "$SRC/scripts" "$SRC/templates" "$SRC/base.manifest" "$R5/"; cp "$R/CLAUDE
 mkdir -p "$R5/openspec"; echo spec > "$R5/openspec/a.md"; echo readme > "$R5/README.md"
 git -C "$R5" init -q; git -C "$R5" add -A
 git -C "$R5" -c user.name=tester -c user.email=tester@users.noreply.github.com commit -qm clone --no-verify
-git -C "$R5" remote add origin https://github.com/example-org/home-base.git
+git -C "$R5" remote add origin https://github.com/example-org/open-home.git
 R5P=$(cd "$R5" && pwd -P)
 REAL_GIT=$(command -v git); mkdir -p "$W/lockedgit" "$W/lockedremote"
 cat > "$W/lockedgit/git" <<EOF
@@ -317,7 +317,7 @@ out=$(PATH="$W/lockedgit:$PATH" GH_STUB_FAIL_MATCH='^api repos/' GH_STUB_FAIL_ME
 check "git refused, repo missing: exit 4" [ "$rc" = 4 ]
 check "git refused, repo missing: one line holds the pending steps, upload and labels" sh -c 'printf "%s\n" "$1" | tail -1 | grep -qF "run this line from your own terminal: $2 && git add -A && git commit -m \"Configure home\" && git push -u origin HEAD && scripts/labels"' _ "$out" "$pend"
 check "git refused: hooksPath not set" [ -z "$(git -C "$R5" config --local core.hooksPath)" ]
-check "git refused: origin still the base" [ "$(git -C "$R5" remote get-url origin)" = https://github.com/example-org/home-base.git ]
+check "git refused: origin still the base" [ "$(git -C "$R5" remote get-url origin)" = https://github.com/example-org/open-home.git ]
 # the pending line itself finishes the git part (on a copy, so the normal run below starts from the same state)
 R6="$W/home6"; cp -R "$R5" "$R6"; R6P=$(cd "$R6" && pwd -P)
 (eval "${pend/#cd $R5P /cd $R6P }") >/dev/null 2>&1; rc=$?

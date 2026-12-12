@@ -4,6 +4,11 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.16.0] - 2026-12-12
+
+### Changed
+- The repo is renamed from `home-base` to `open-home`. GitHub redirects the old web links, clones, `git fetch` and the API, so nothing breaks and nothing must be done by hand. Optional: point a home at the new name with `git remote set-url base https://github.com/SashaMarchuk/open-home.git` and the same URL as `base.url` in `home.config`. The README, LICENSE, examples and tests use the new name.
+
 ## [1.15.0] - 2026-12-12
 
 ### Added
