@@ -38,7 +38,7 @@ labels.needs_owner=needs-owner
 # ---------- base and related homes ----------
 # Where the base lives (empty: no base remote is added). When origin is this URL,
 # configure renames it to base (push disabled) and points origin at repo.
-base.url=https://github.com/example-org/home-base.git
+base.url=https://github.com/example-org/open-home.git
 # Repeatable per <name>; role is parent | child | peer; path is the local clone.
 homes.allotment.repo=example-org/allotment-home
 homes.allotment.path=~/homes/allotment-home
