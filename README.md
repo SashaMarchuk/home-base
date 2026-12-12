@@ -1,6 +1,6 @@
 # open-home
 
-> Formerly `home-base`. The repo was renamed to `open-home` on 2026-12-12 (release 1.16.0). Old links, clones and `git fetch` on the old URL redirect here, so nothing breaks. To use the new name in a home: `git remote set-url base https://github.com/SashaMarchuk/open-home.git`, and the same URL as `base.url` in `home.config`.
+> Formerly `home-base`. The repo was renamed to `open-home` on 2026-12-12 (release 1.16.0). Old links, clones and `git fetch` on the old URL redirect here, so nothing breaks. To use the new name in a home: `git remote set-url base <the open-home URL>`, and the same URL as `base.url` in `home.config`.
 
 A base for "home" repos. A home is one plain git repo per area of your work (all of it, one company, one client, a side project) that Claude Code or the Codex CLI opens as that area's orchestrator: it takes your requests, keeps every task as a GitHub issue, starts worker sessions and tells you what needs you.
 
