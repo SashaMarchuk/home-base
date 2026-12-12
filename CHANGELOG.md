@@ -4,6 +4,11 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.16.1] - 2026-12-12
+
+### Changed
+- The README opens with a short first screen: one sentence, a checks badge, a diagram, a three-step quickstart, a Claude Code / Codex table and a glossary. The long reference parts fold open on click. New base-only files: `CONTRIBUTING.md`, `SECURITY.md` and the social preview image `docs/social-preview.png`. Homes get nothing new.
+
 ## [1.16.0] - 2026-12-12
 
 ### Changed
