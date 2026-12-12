@@ -37,4 +37,7 @@ base-only CHANGELOG.md
 # Release notes of changes not released yet, and the script that turns them into a release.
 base-only release/
 base-only LICENSE
+base-only CONTRIBUTING.md
+base-only SECURITY.md
+base-only docs/
 base-only .github/workflows/base-checks.yml

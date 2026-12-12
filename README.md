@@ -1,8 +1,52 @@
 # open-home
 
+Turn a plain git folder into an orchestrator "home" for Claude Code and the Codex CLI: every task is a GitHub issue, worker sessions do the work, and decisions go into a log. Plain markdown and bash, no daemon, no database.
+
+[![base-checks](../../actions/workflows/base-checks.yml/badge.svg)](../../actions/workflows/base-checks.yml) · [Latest release](../../releases/latest) · [Changelog](CHANGELOG.md) · [MIT licence](LICENSE)
+
+> [!NOTE]
 > Formerly `home-base`. The repo was renamed to `open-home` on 2026-12-12 (release 1.16.0). Old links, clones and `git fetch` on the old URL redirect here, so nothing breaks. To use the new name in a home: `git remote set-url base <the open-home URL>`, and the same URL as `base.url` in `home.config`.
 
-A base for "home" repos. A home is one plain git repo per area of your work (all of it, one company, one client, a side project) that Claude Code or the Codex CLI opens as that area's orchestrator: it takes your requests, keeps every task as a GitHub issue, starts worker sessions and tells you what needs you.
+```mermaid
+flowchart LR
+  P["personal home"] -->|routes a request| W["work home"]
+  P -->|routes a request| C["club home"]
+  W --> I["GitHub issue"]
+  I -->|claim| S["worker session"]
+  S -->|finish: one final comment| I
+  I -->|a question| You(("you"))
+```
+
+## Quickstart
+
+1. `git clone <this repo's URL> ~/homes/personal-home && cd ~/homes/personal-home`
+2. Start `claude` or `codex` there and say `configure`. It asks a few plain questions and sets up your home.
+3. Say `status`. Then ask for anything: each request becomes an issue in the home that owns it.
+
+| | Claude Code | Codex CLI |
+|---|---|---|
+| Start | `claude` in the home folder | `codex` in the home folder; trust the folder, then type `/hooks` once |
+| Rules it reads | `CLAUDE.md` | `AGENTS.md` (a link to `CLAUDE.md`) |
+| Skills | `.claude/skills/` | `.agents/skills/` (the same folder) |
+| Hooks | `.claude/settings.json` (written by `configure`) | `.codex/hooks.json` |
+
+> [!WARNING]
+> Clone the repo; do not use "Use this template". A template copy cuts the shared history, and base updates stop merging. Never commit secrets, personal values or raw data to a home (see [What never goes into a home](#what-never-goes-into-a-home)).
+
+## Words used here
+
+- **home**: one git repo for one area of your work, opened by an agent as that area's orchestrator.
+- **base**: this repo. Homes take its releases with `scripts/base-update`; your own files stay yours.
+- **orchestrator**: the session opened in a home. It takes requests, opens issues and starts workers.
+- **worker**: a session that does one task (one issue) and reports back.
+- **claim**: a worker marks an issue as its own (`scripts/home-log start`), so no two sessions take one task.
+- **finish**: the worker's one final comment on the issue, then the issue closes.
+- **park**: stop a session at a question; the question and a resume line go to its issue.
+- **freeze / thaw**: close a group of sessions with a snapshot, and reopen them later.
+- **unit**: an optional part of a home's domain, one folder with a one-line `UNIT.md`.
+- **decision**: an owner's choice, quoted word for word in the append-only `DECISIONS.md`.
+
+## What a home gives you
 
 - **One task, one issue**, in the home that owns the work. `scripts/home-log` writes the record: one comment per session run, claimed with a label, finished with one final comment. The GitHub app on a phone is enough to see what runs and to answer questions.
 - **Git holds knowledge, not state:** rules (`CLAUDE.md`; `AGENTS.md` is a symlink to it for Codex), skills, small bash scripts, a markdown wiki and an append-only `DECISIONS.md`. No database, no daemon, no state file.
@@ -58,6 +102,9 @@ Tell the agent ("add my work home as a child: repo you/work-home, folder ~/homes
 
 ### Example: three homes
 
+<details>
+<summary>Show the example</summary>
+
 `personal-home` is the parent of `work-home` (a job) and `club-home` (a volunteer club). In `personal-home/home.config`:
 
 ```
@@ -80,6 +127,8 @@ homes.personal.role=parent
 ```
 
 Now, in the personal home, "prepare the release notes for Acme" opens one issue in `work-home` (none in `personal-home`) and starts the work home's orchestrator; "draft the club newsletter" goes to `club-home`; "renew my passport" stays in `personal-home`. `status` in the personal home lists all three homes' issues, your open questions and the running sessions. A task you start directly in `work-home` shows up there too. Each home can use its own GitHub login: set `gh.config_dir=<dir>` in that home's `.local/config`. `home-status` reads a related home from its own folder with that home's `gh.config_dir`, never with the calling home's; an account picked per folder by your shell's startup file does not reach it, so set `gh.config_dir` there.
+
+</details>
 
 ## Take base updates
 
@@ -152,6 +201,9 @@ Git holds links and knowledge only. Never commit secrets or tokens, personal val
 
 ## Troubleshooting
 
+<details>
+<summary>Show the fixes</summary>
+
 - **`gh` uses the wrong account:** set `gh.config_dir` in that home's `.local/config`; every script exports it as `GH_CONFIG_DIR`. Never switch accounts.
 - **Status labels are missing:** run `scripts/labels` in the home (`gh auth refresh -s repo` first if it says the login may not manage labels).
 - **`home-log` exits 4:** the text looked like a personal value or another domain's term; change the wording.
@@ -160,7 +212,12 @@ Git holds links and knowledge only. Never commit secrets or tokens, personal val
 - **Status says `sessions: unknown`:** add `homes.<name>.path` for that home on this machine.
 - **Status says `issues: cannot read <repo>`:** the login of that home (`gh.config_dir` in its `.local/config`) cannot read the repo.
 
+</details>
+
 ## What is where
+
+<details>
+<summary>Show the map, the terminal helpers and the tests</summary>
 
 | Path | What |
 |---|---|
@@ -178,12 +235,19 @@ The terminal helpers (`scripts/term/term.sh`) open, freeze and thaw Claude Code 
 
 Run `scripts/tests/run.sh` to test the scripts (needs bash, jq, perl, python3, git; no network; a full run takes a few minutes).
 
+</details>
+
 ## Changing the base and making a release (base maintainers)
+
+<details>
+<summary>Show the release steps</summary>
 
 1. Each change (one branch, one pull request) adds its own note `release/notes/<branch>.md` (format in `release/notes/README.md`: a `bump:` line, then Keep a Changelog sections) and never edits `VERSION` or `CHANGELOG.md`. Parallel changes then never conflict on those two files.
 2. Right before a change merges, its branch runs `release/assemble` as its last commit (several changes released together: merge them into one release branch first, then assemble there). It writes the next version into `VERSION` (the largest bump among the notes), adds one `## [X.Y.Z] - <date>` section to `CHANGELOG.md` and deletes the notes. Commit it as `Release X.Y.Z: <one line>`.
 3. After the merge into `main`, tag the merge commit (`git tag -a vX.Y.Z -m vX.Y.Z <commit>`), push the tag, then make the GitHub release from that changelog section: `gh release create vX.Y.Z --verify-tag --title vX.Y.Z --notes-file <section>`.
 
 `main` moves only at a release, so a fresh clone is always a release. A change still open keeps only its note, so the next change to merge never conflicts with it on `VERSION` or `CHANGELOG.md`.
+
+</details>
 
 Licence: MIT (see LICENSE)
